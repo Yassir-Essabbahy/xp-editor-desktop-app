@@ -1,13 +1,18 @@
 param(
   [string]$Version = "1.0.0.0",
-  [string]$OutputPath = "dist-msix\RetroCut_x64.msix"
+  [string]$OutputPath = "dist-msix\RetroCut_x64.msix",
+  [switch]$SkipNpmCi
 )
 
 $ErrorActionPreference = "Stop"
 
 Write-Host "==> Building RetroCut frontend + Tauri release binary..." -ForegroundColor Cyan
-npm ci
+if (-not $SkipNpmCi) {
+  npm ci
+  if ($LASTEXITCODE -ne 0) { throw "npm ci failed with exit code $LASTEXITCODE" }
+}
 npm run tauri build -- --no-bundle
+if ($LASTEXITCODE -ne 0) { throw "tauri build failed with exit code $LASTEXITCODE" }
 
 $exePath = "src-tauri\target\release\retrocut.exe"
 if (-not (Test-Path $exePath)) {
@@ -34,10 +39,14 @@ foreach ($tile in $tiles) {
   Copy-Item "src-tauri\icons\$tile" "$staging\Assets\$tile"
 }
 
-# Stamp version
+# Stamp Identity Version without touching the <?xml version="1.0"?> declaration
 $manifest = Get-Content "$staging\AppxManifest.xml" -Raw
-$manifest = $manifest -replace 'Version="[^"]+"', "Version=`"$Version`""
-Set-Content "$staging\AppxManifest.xml" $manifest -Encoding UTF8
+$updated = $manifest -creplace '(<Identity\b[^>]*\bVersion=")[^"]+(")', "`${1}$Version`${2}"
+if ($updated -eq $manifest -and $manifest -notmatch "Version=`"$([regex]::Escape($Version))`"") {
+  throw "Failed to stamp Identity Version in AppxManifest.xml"
+}
+[void][xml]$updated
+Set-Content "$staging\AppxManifest.xml" $updated -Encoding UTF8
 
 # Locate MakeAppx.exe from Windows 10/11 SDK
 $makeAppx = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Recurse -Filter "makeappx.exe" -ErrorAction SilentlyContinue |
@@ -52,5 +61,6 @@ if (-not $makeAppx) {
 New-Item -ItemType Directory -Path (Split-Path $OutputPath) -Force | Out-Null
 Write-Host "==> Packing MSIX using $($makeAppx.FullName)..." -ForegroundColor Cyan
 & $makeAppx.FullName pack /d $staging /p $OutputPath /o
+if ($LASTEXITCODE -ne 0) { throw "makeappx.exe failed with exit code $LASTEXITCODE" }
 
 Write-Host "==> MSIX ready for Partner Center / WACK: $OutputPath" -ForegroundColor Green

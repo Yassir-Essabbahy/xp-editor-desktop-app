@@ -34,10 +34,18 @@ jobs:
 
       - name: Build Tauri Release & Pack MSIX
         shell: pwsh
-        run: .\packaging\msix\build-msix.ps1 -Version "1.0.0.0"
+        run: .\packaging\msix\build-msix.ps1 -Version "1.0.0.0" -SkipNpmCi
 
       - name: Upload MSIX Store Package Artifact
         uses: actions/upload-artifact@v4
         with:
           name: RetroCut-MSIX-x64
           path: dist-msix/RetroCut_x64.msix
+
+      - name: Upload Standalone Windows EXE Artifact
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: RetroCut-Windows-EXE
+          path: src-tauri/target/release/retrocut.exe
+          if-no-files-found: ignore
