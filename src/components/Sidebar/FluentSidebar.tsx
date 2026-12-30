@@ -279,7 +279,6 @@ export const FluentSidebar: React.FC<FluentSidebarProps> = ({
                           </span>
                         )}
                       </div>
-                      <div style={{ fontSize: '10px', color: 'var(--text-muted)' }}>Live preview & MP4 export parity</div>
                     </div>
                     <button
                       type="button"

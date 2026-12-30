@@ -348,12 +348,14 @@ export interface CrtFilterSettings {
   noise: number;              // 0 to 1
 }
 
+export type AspectRatio = '16:9' | '4:3' | '9:16' | '1:1';
+
 export interface CompositionSettings {
   width: number;
   height: number;
   fps: number;
   duration: number; // total duration in seconds
-  aspectRatio: '16:9' | '4:3' | '9:16' | '1:1';
+  aspectRatio: AspectRatio;
   theme?: RetroTheme;
   crtFilter?: CrtFilterSettings;
 }

@@ -131,7 +131,7 @@ export const AssetLibrary: React.FC<AssetLibraryProps> = ({
         type: 'messenger' as const,
         windowTitle: 'Alex_2004 - Conversation',
         contactName: 'Alex_2004',
-        statusText: 'Online — Listening to Lo-Fi 2003',
+        statusText: 'Online · Lo-Fi 2003',
         showTypingIndicator: true,
         messages: [
           { id: 'm1', sender: 'Alex_2004', text: 'hey!! are you online?', timeOffset: 0.3, isMe: false },
@@ -751,7 +751,7 @@ export const AssetLibrary: React.FC<AssetLibraryProps> = ({
             <span style={{ fontSize: '11px', fontWeight: 600, color: '#fff' }}>
               {isImporting ? 'Importing...' : 'Import Image (PNG / JPG / WebP)'}
             </span>
-            <span style={{ fontSize: '10px', color: 'var(--text-muted)' }}>or drag & drop here — saved inside .rcproj</span>
+            <span style={{ fontSize: '10px', color: 'var(--text-muted)' }}>or drop files here</span>
           </div>
 
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>

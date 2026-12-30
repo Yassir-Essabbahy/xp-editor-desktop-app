@@ -46,7 +46,7 @@ export const XpBsod: React.FC<XpBsodProps> = ({ element, currentTime }) => {
           *** STOP: 0x000000D1 (0x0000000C, 0x00000002, 0x00000000, 0xF86B5A89)
         </div>
         <div style={{ marginTop: '4px' }}>
-          *** {element.moduleName || 'RETROCUT_FX.SYS'} — Address F86B5A89 base at F86B5000
+          *** {element.moduleName || 'RETROCUT_FX.SYS'} - Address F86B5A89 base at F86B5000
         </div>
       </div>
       <div style={{ marginTop: 'auto', fontWeight: 700 }}>

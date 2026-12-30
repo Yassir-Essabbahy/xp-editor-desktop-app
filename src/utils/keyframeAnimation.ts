@@ -161,14 +161,14 @@ export function getAnimatedElementProps(element: CanvasElement, currentTime: num
 // Entrance & exit transition presets ("more animations": fade, slides,
 // zoom-in, pop-in). Evaluated ON TOP of keyframed props so both systems
 // compose. Single shared engine used by CanvasStage preview, XpAssistant
-// preview, and the canvas export renderer — guaranteeing parity.
+// preview, and the canvas export renderer, guaranteeing parity.
 // ---------------------------------------------------------------------------
 
 /** Slide distance in canvas percentage points at progress 0. */
 export const TRANSITION_SLIDE_DISTANCE = 20;
 
 export interface TransitionState {
-  /** 0 (hidden) .. 1 (fully visible) — multiply with keyframed opacity. */
+  /** 0 (hidden) .. 1 (fully visible), multiplied with keyframed opacity. */
   opacity: number;
   /** Canvas-percentage-point offsets to add to x/y. */
   offsetX: number;

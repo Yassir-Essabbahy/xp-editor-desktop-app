@@ -129,7 +129,7 @@ export const PROJECT_TEMPLATES: ProjectTemplate[] = [
         isAnimated: true,
         animationSpeed: 10,
         showDialogue: true,
-        dialogueText: "Hi! I'm Byte — let's make a retro video!",
+        dialogueText: "Hi! I'm Byte. Let's make a retro video!",
         bubblePosition: 'top-left',
         bubbleBgColor: '#FFFFE1',
         bubbleTextColor: '#000000',
@@ -396,7 +396,7 @@ export const PROJECT_TEMPLATES: ProjectTemplate[] = [
         locked: false,
         windowTitle: 'SkaterKid_04 - Instant Messenger',
         contactName: 'SkaterKid_04',
-        statusText: 'Online — Away in 5 mins',
+        statusText: 'Online · Away in 5 mins',
         showTypingIndicator: true,
         messages: [
           { id: 'm1', sender: 'SkaterKid_04', text: 'yo did you just hear that startup chime??', timeOffset: 0.4, isMe: false },

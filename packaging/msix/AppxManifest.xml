@@ -34,7 +34,7 @@
       EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements
         DisplayName="RetroCut"
-        Description="Retro 2000s Desktop Video Editor — Create nostalgic desktop videos, error cascades, and retro clips."
+        Description="Create retro 2000s desktop videos, error cascades, and clips."
         BackgroundColor="#0d0f12"
         Square150x150Logo="Assets\Square150x150Logo.png"
         Square44x44Logo="Assets\Square44x44Logo.png">

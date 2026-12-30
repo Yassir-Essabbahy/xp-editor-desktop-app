@@ -38,7 +38,7 @@ fn check_store_license() -> StoreLicenseResponse {
   StoreLicenseResponse {
     is_pro: false,
     source: "default",
-    price_display: "$7.99",
+    price_display: "$3",
   }
 }
 

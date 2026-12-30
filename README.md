@@ -9,7 +9,7 @@
 - **Deterministic Offline Export:** Built-in H.264/AAC `.mp4` (WebCodecs + `mp4-muxer`), Animated `.gif` (`gifenc`), and `.webm` — zero external FFmpeg CLI required.
 - **Portable `.rcproj` Project Bundles:** ZIP-based project archives bundling all imported images, video, and audio clips safely (backwards-compatible with legacy `.xpproj` files).
 - **100% Original, Store-Safe Assets:** Custom-generated wallpapers, icons, cursors, Byte mascot, and 16 royalty-free synthesized WAV sound effects.
-- **Microsoft Store Ready:** MSIX manifest (`packaging/msix/AppxManifest.xml`), PowerShell packager (`packaging/msix/build-msix.ps1`), GitHub Actions CI, and Freemium + One-Time Pro ($7.99) licensing architecture.
+- **Microsoft Store Ready:** MSIX manifest (`packaging/msix/AppxManifest.xml`), PowerShell packager (`packaging/msix/build-msix.ps1`), GitHub Actions CI, and Freemium + One-Time Pro ($3) licensing architecture.
 
 ## Development
 ```bash

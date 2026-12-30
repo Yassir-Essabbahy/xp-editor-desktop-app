@@ -1,9 +1,12 @@
 import JSZip from 'jszip';
 import { CanvasElement, ProjectAsset, ProjectData } from '../types/editor';
-import { migrateLegacyAssetPath } from './xpAssets';
+import { migrateLegacyAssetPath, XP_WALLPAPERS } from './xpAssets';
 
 const RECENT_PROJECTS_KEY = 'retrocut_recent_projects_v1';
 const AUTOSAVE_KEY = 'retrocut_autosave_v1';
+const LOCAL_PROJECTS_INDEX_KEY = 'retrocut_projects_index_v1';
+const IDB_NAME = 'retrocut_projects_db';
+const IDB_STORE = 'projects';
 
 export interface RecentProjectEntry {
   name: string;
@@ -11,6 +14,198 @@ export interface RecentProjectEntry {
   path?: string;
   aspectRatio: string;
   duration: number;
+}
+
+export interface SavedProjectSummary {
+  id: string;
+  name: string;
+  aspectRatio: string;
+  duration: number;
+  updatedAt: string;
+  thumbnail: string;
+  filePath?: string | null;
+}
+
+interface StoredProjectRecord {
+  summary: SavedProjectSummary;
+  data: ProjectData;
+}
+
+function openProjectsDb(): Promise<IDBDatabase | null> {
+  if (typeof indexedDB === 'undefined') return Promise.resolve(null);
+  return new Promise((resolve) => {
+    try {
+      const req = indexedDB.open(IDB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(IDB_STORE)) {
+          db.createObjectStore(IDB_STORE, { keyPath: 'summary.id' });
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+function getLocalIndexFallback(): StoredProjectRecord[] {
+  try {
+    const raw = localStorage.getItem(LOCAL_PROJECTS_INDEX_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function setLocalIndexFallback(records: StoredProjectRecord[]) {
+  try {
+    localStorage.setItem(LOCAL_PROJECTS_INDEX_KEY, JSON.stringify(records));
+  } catch {}
+}
+
+export function getProjectThumbnail(project: ProjectData): string {
+  const wp = project.elements?.find((el) => el.type === 'wallpaper') as (CanvasElement & { imageSrc?: string }) | undefined;
+  if (wp?.imageSrc && !wp.imageSrc.startsWith('blob:')) return wp.imageSrc;
+  const imgEl = project.elements?.find(
+    (el) => (el as any).imageSrc && !(el as any).imageSrc.startsWith('blob:')
+  ) as (CanvasElement & { imageSrc?: string }) | undefined;
+  if (imgEl?.imageSrc) return imgEl.imageSrc;
+  return XP_WALLPAPERS[0].src;
+}
+
+export function compactProjectForStorage(project: ProjectData): ProjectData {
+  return {
+    ...project,
+    assets: (project.assets || []).filter((a) => !a.src.startsWith('data:') || a.src.length < 250_000),
+  };
+}
+
+export async function listSavedProjects(): Promise<SavedProjectSummary[]> {
+  const db = await openProjectsDb();
+  if (db) {
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(IDB_STORE, 'readonly');
+        const req = tx.objectStore(IDB_STORE).getAll();
+        req.onsuccess = () => {
+          const rows = (req.result as StoredProjectRecord[]) || [];
+          rows.sort((a, b) => (b.summary.updatedAt || '').localeCompare(a.summary.updatedAt || ''));
+          resolve(rows.map((r) => r.summary));
+        };
+        req.onerror = () => resolve([]);
+      } catch {
+        resolve([]);
+      }
+    });
+  }
+  const rows = getLocalIndexFallback();
+  rows.sort((a, b) => (b.summary.updatedAt || '').localeCompare(a.summary.updatedAt || ''));
+  return rows.map((r) => r.summary);
+}
+
+export async function saveLocalProject(
+  project: ProjectData,
+  existingId?: string | null,
+  filePath?: string | null
+): Promise<SavedProjectSummary> {
+  const id = existingId || `proj-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const now = new Date().toISOString();
+  const compact = compactProjectForStorage({ ...project, savedAt: now });
+  const summary: SavedProjectSummary = {
+    id,
+    name: project.name.trim() || 'Untitled Project',
+    aspectRatio: project.settings.aspectRatio,
+    duration: Math.round(project.settings.duration * 10) / 10,
+    updatedAt: now,
+    thumbnail: getProjectThumbnail(compact),
+    filePath: filePath ?? null,
+  };
+  const record: StoredProjectRecord = { summary, data: compact };
+
+  const db = await openProjectsDb();
+  if (db) {
+    await new Promise<void>((resolve) => {
+      try {
+        const tx = db.transaction(IDB_STORE, 'readwrite');
+        tx.objectStore(IDB_STORE).put(record);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      } catch {
+        resolve();
+      }
+    });
+    return summary;
+  }
+
+  const rows = getLocalIndexFallback().filter((r) => r.summary.id !== id);
+  rows.unshift(record);
+  setLocalIndexFallback(rows.slice(0, 40));
+  return summary;
+}
+
+export async function loadLocalProject(
+  id: string
+): Promise<{ project: ProjectData; filePath: string | null; summary: SavedProjectSummary } | null> {
+  const db = await openProjectsDb();
+  let rec: StoredProjectRecord | undefined;
+  if (db) {
+    rec = await new Promise<StoredProjectRecord | undefined>((resolve) => {
+      try {
+        const tx = db.transaction(IDB_STORE, 'readonly');
+        const req = tx.objectStore(IDB_STORE).get(id);
+        req.onsuccess = () => resolve(req.result as StoredProjectRecord | undefined);
+        req.onerror = () => resolve(undefined);
+      } catch {
+        resolve(undefined);
+      }
+    });
+  } else {
+    rec = getLocalIndexFallback().find((r) => r.summary.id === id);
+  }
+  if (!rec?.data) return null;
+  return {
+    project: migrateProjectData(rec.data),
+    filePath: rec.summary.filePath ?? null,
+    summary: rec.summary,
+  };
+}
+
+export async function renameLocalProject(id: string, nextName: string): Promise<void> {
+  const trimmed = nextName.trim();
+  if (!trimmed) return;
+  const loaded = await loadLocalProject(id);
+  if (!loaded) return;
+  await saveLocalProject({ ...loaded.project, name: trimmed }, id, loaded.filePath);
+}
+
+export async function duplicateLocalProject(id: string): Promise<SavedProjectSummary | null> {
+  const loaded = await loadLocalProject(id);
+  if (!loaded) return null;
+  const cloned = JSON.parse(JSON.stringify(loaded.project)) as ProjectData;
+  cloned.name = `${loaded.project.name} Copy`;
+  return await saveLocalProject(cloned, null, null);
+}
+
+export async function deleteLocalProject(id: string): Promise<void> {
+  const db = await openProjectsDb();
+  if (db) {
+    await new Promise<void>((resolve) => {
+      try {
+        const tx = db.transaction(IDB_STORE, 'readwrite');
+        tx.objectStore(IDB_STORE).delete(id);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      } catch {
+        resolve();
+      }
+    });
+    return;
+  }
+  setLocalIndexFallback(getLocalIndexFallback().filter((r) => r.summary.id !== id));
 }
 
 function isTauriRuntime(): boolean {

@@ -188,10 +188,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               <Film size={16} />
             </div>
             <div>
-              <h2 style={{ fontSize: '15px', fontWeight: 600, color: '#fff' }}>Export RetroCut Video</h2>
-              <p style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-                Deterministic offline MP4 (H.264/AAC), Animated GIF, or WebM — zero external CLI required
-              </p>
+              <h2 style={{ fontSize: '15px', fontWeight: 600, color: '#fff' }}>Export Video</h2>
             </div>
           </div>
           <button
@@ -324,7 +321,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#fcd34d' }}>
                   <Sparkles size={15} />
-                  <span>Free tier exports full 1080p MP4 with a tiny corner badge. Unlock Pro ($7.99 once) for clean 4K/60fps!</span>
+                  <span>Free includes a corner badge. Pro ($3 once) removes it and unlocks 4K/60fps.</span>
                 </div>
                 <button
                   type="button"

@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "RetroCut — Retro Desktop Video Editor",
+        "title": "RetroCut",
         "width": 1440,
         "height": 900,
         "minWidth": 1024,

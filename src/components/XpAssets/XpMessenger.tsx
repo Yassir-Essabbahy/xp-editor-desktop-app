@@ -69,7 +69,7 @@ export const XpMessenger: React.FC<XpMessengerProps> = ({
           <strong>{element.contactName || 'Alex_2004'}</strong>
         </div>
         <span style={{ fontSize: '10px', color: '#3b5998' }}>
-          {element.statusText || 'Online — Listening to Lo-Fi 2003'}
+          {element.statusText || 'Online · Lo-Fi 2003'}
         </span>
       </div>
 

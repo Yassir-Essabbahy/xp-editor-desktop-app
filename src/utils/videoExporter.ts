@@ -129,7 +129,7 @@ async function renderOfflineAudioMix(
       src.start(Math.max(0, clip.startTime), Math.max(0, clip.mediaOffset || 0), clip.duration);
       scheduledAny = true;
     } catch {
-      // Video may have no audio track or unsupported codec for decodeAudioData — fine
+      // Video may have no audio track or unsupported codec for decodeAudioData
     }
   }
 

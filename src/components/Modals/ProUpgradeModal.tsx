@@ -75,11 +75,11 @@ export const ProUpgradeModal: React.FC<ProUpgradeModalProps> = ({
               <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                 <h2 style={{ fontSize: '17px', fontWeight: 700, color: '#fff' }}>RetroCut Pro</h2>
                 <span style={{ fontSize: '10px', fontWeight: 700, background: 'linear-gradient(135deg, #f59e0b, #ea580c)', color: '#fff', padding: '2px 7px', borderRadius: '999px' }}>
-                  ONE-TIME UNLOCK
+                  LIFETIME
                 </span>
               </div>
               <p style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-                Pay once, own forever — no subscriptions, billed securely via Microsoft Store
+                One-time payment via Microsoft Store
               </p>
             </div>
           </div>
@@ -168,7 +168,7 @@ export const ProUpgradeModal: React.FC<ProUpgradeModalProps> = ({
               onClick={handleUpgrade}
             >
               <Crown size={15} />
-              <span>{busy ? 'Contacting Microsoft Store...' : `Unlock RetroCut Pro — ${license.priceDisplay} Lifetime`}</span>
+              <span>{busy ? 'Contacting Microsoft Store...' : `Unlock Pro · ${license.priceDisplay}`}</span>
             </button>
           ) : (
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
@@ -193,7 +193,7 @@ export const ProUpgradeModal: React.FC<ProUpgradeModalProps> = ({
 
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', fontSize: '10px', color: 'var(--text-dim)' }}>
             <ShieldCheck size={12} />
-            <span>100% offline desktop app • Zero telemetry • Restorable across your Windows devices</span>
+            <span>Offline app · Restorable on your Windows devices</span>
           </div>
         </div>
       </div>

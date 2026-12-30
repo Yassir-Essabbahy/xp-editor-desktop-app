@@ -1,16 +1,17 @@
 import React, { useState, useEffect, useRef } from 'react';
 import './styles/editor.css';
 import { Header } from './components/Header/Header';
+import { ProjectsHub } from './components/Home/ProjectsHub';
 import { FluentSidebar, FluentRailTab } from './components/Sidebar/FluentSidebar';
 import { PropertyInspector } from './components/Inspector/PropertyInspector';
 import { CanvasStage } from './components/Preview/CanvasStage';
 import { PlaybackControls } from './components/Preview/PlaybackControls';
 import { Timeline } from './components/Timeline/Timeline';
 import { ExportModal } from './components/Export/ExportModal';
-import { StartScreenModal } from './components/Modals/StartScreenModal';
 import { ProUpgradeModal } from './components/Modals/ProUpgradeModal';
 import { xpSoundGen } from './utils/xpSounds';
 import {
+  AspectRatio,
   CanvasElement,
   CompositionSettings,
   EditorState,
@@ -24,9 +25,15 @@ import { SAMPLE_ART, XP_ASSISTANT_POSE_MAP, XP_WALLPAPERS } from './utils/xpAsse
 import { DEFAULT_TRACKS, PROJECT_TEMPLATES, ProjectTemplate } from './utils/templates';
 import { LicenseState, loadLicenseState, RETROCUT_PRO_ADDON_ID } from './utils/licensing';
 import {
-  getRecentProjects,
+  SavedProjectSummary,
+  deleteLocalProject,
+  duplicateLocalProject,
+  listSavedProjects,
+  loadLocalProject,
   openProjectFromDisk,
+  renameLocalProject,
   saveAutoRecovery,
+  saveLocalProject,
   saveProjectToDisk,
 } from './utils/projectStorage';
 
@@ -43,12 +50,15 @@ const DEFAULT_PROJECT_ASSETS: ProjectAsset[] = [
 export const App: React.FC = () => {
   const defaultTemplate = PROJECT_TEMPLATES[0];
 
-  const [projectName, setProjectName] = useState<string>('RetroCut Intro');
+  const [activeView, setActiveView] = useState<'home' | 'editor'>('home');
+  const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
+  const [savedProjects, setSavedProjects] = useState<SavedProjectSummary[]>([]);
+
+  const [projectName, setProjectName] = useState<string>('Untitled Project');
   const [currentFilePath, setCurrentFilePath] = useState<string | null>(null);
   const [isDirty, setIsDirty] = useState<boolean>(false);
 
   const [isExportModalOpen, setIsExportModalOpen] = useState<boolean>(false);
-  const [isTemplatesOpen, setIsTemplatesOpen] = useState<boolean>(false);
   const [isUpgradeOpen, setIsUpgradeOpen] = useState<boolean>(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [railTab, setRailTab] = useState<FluentRailTab>('elements');
@@ -58,7 +68,7 @@ export const App: React.FC = () => {
     tier: 'free',
     source: 'default',
     productId: RETROCUT_PRO_ADDON_ID,
-    priceDisplay: '$7.99',
+    priceDisplay: '$3',
   });
 
   const [canUndo, setCanUndo] = useState<boolean>(false);
@@ -90,9 +100,10 @@ export const App: React.FC = () => {
     activeSidebarTab: 'assets',
   });
 
-  // Load Microsoft Store / cached license state on boot
+  // Load Microsoft Store / cached license state and saved projects on boot
   useEffect(() => {
     loadLicenseState().then(setLicense).catch(() => {});
+    listSavedProjects().then(setSavedProjects).catch(() => {});
   }, []);
 
   const showToast = (msg: string) => {
@@ -117,6 +128,10 @@ export const App: React.FC = () => {
   projectAssetsRef.current = projectAssets;
   const currentFilePathRef = useRef<string | null>(currentFilePath);
   currentFilePathRef.current = currentFilePath;
+  const activeProjectIdRef = useRef<string | null>(activeProjectId);
+  activeProjectIdRef.current = activeProjectId;
+  const activeViewRef = useRef<'home' | 'editor'>(activeView);
+  activeViewRef.current = activeView;
 
   const clipboardRef = useRef<CanvasElement | null>(null);
   const historyRef = useRef<{ past: CanvasElement[][]; future: CanvasElement[][] }>({
@@ -139,10 +154,11 @@ export const App: React.FC = () => {
     setIsDirty(true);
   };
 
-  // Periodic lightweight auto-recovery save
+  // Periodic lightweight auto-recovery + local library sync
   useEffect(() => {
     const timer = setInterval(() => {
-      saveAutoRecovery({
+      if (activeViewRef.current !== 'editor') return;
+      const snap: ProjectData = {
         version: '2.0',
         name: projectNameRef.current,
         settings: settingsRef.current,
@@ -150,7 +166,13 @@ export const App: React.FC = () => {
         tracks: tracksRef.current,
         assets: projectAssetsRef.current,
         savedAt: new Date().toISOString(),
-      });
+      };
+      saveAutoRecovery(snap);
+      if (activeProjectIdRef.current) {
+        saveLocalProject(snap, activeProjectIdRef.current, currentFilePathRef.current)
+          .then(() => listSavedProjects().then(setSavedProjects))
+          .catch(() => {});
+      }
     }, 15000);
     return () => clearInterval(timer);
   }, []);
@@ -523,21 +545,155 @@ export const App: React.FC = () => {
     setEditorState((prev) => ({ ...prev, selectedElementId: newId }));
   };
 
-  const handleSaveProject = async (saveAs = false) => {
-    const projectData: ProjectData = {
+  const refreshSavedProjects = async () => {
+    const list = await listSavedProjects();
+    setSavedProjects(list);
+  };
+
+  const buildCurrentProjectSnapshot = (): ProjectData => ({
+    version: '2.0',
+    name: projectNameRef.current,
+    settings: settingsRef.current,
+    elements: elementsRef.current,
+    tracks: tracksRef.current,
+    assets: projectAssetsRef.current,
+    savedAt: new Date().toISOString(),
+  });
+
+  const handleGoHome = async () => {
+    stopAllAudio();
+    setEditorState((prev) => ({ ...prev, isPlaying: false }));
+    if (activeViewRef.current === 'editor') {
+      const snap = buildCurrentProjectSnapshot();
+      const summary = await saveLocalProject(snap, activeProjectIdRef.current, currentFilePathRef.current);
+      setActiveProjectId(summary.id);
+      await refreshSavedProjects();
+    }
+    setActiveView('home');
+  };
+
+  const handleCreateBlankProject = async (ratio: AspectRatio) => {
+    stopAllAudio();
+    const dims: Record<AspectRatio, { width: number; height: number }> = {
+      '16:9': { width: 1280, height: 720 },
+      '9:16': { width: 1080, height: 1920 },
+      '1:1': { width: 1080, height: 1080 },
+      '4:3': { width: 1024, height: 768 },
+    };
+    const nextSettings: CompositionSettings = {
+      ...dims[ratio],
+      fps: 30,
+      duration: 10,
+      aspectRatio: ratio,
+      theme: 'luna-blue',
+      crtFilter: { enabled: false, scanlines: 0.4, vignette: 0.35, chromaticAberration: 0.25, noise: 0.2 },
+    };
+    const starterBg: CanvasElement = {
+      id: `bg-${Date.now()}`,
+      name: 'Retro Desktop Wallpaper',
+      type: 'wallpaper',
+      trackId: 'track-1',
+      startTime: 0,
+      duration: 10,
+      x: 0,
+      y: 0,
+      width: 100,
+      height: 100,
+      zIndex: 1,
+      opacity: 1,
+      visible: true,
+      locked: false,
+      imageSrc: XP_WALLPAPERS[0].src,
+      showDesktopIcons: true,
+    };
+    const nextTracks = JSON.parse(JSON.stringify(DEFAULT_TRACKS)) as Track[];
+    const nextName = `Project ${savedProjects.length + 1}`;
+    const proj: ProjectData = {
       version: '2.0',
-      name: projectNameRef.current,
-      settings: settingsRef.current,
-      elements: elementsRef.current,
-      tracks: tracksRef.current,
-      assets: projectAssetsRef.current,
+      name: nextName,
+      settings: nextSettings,
+      elements: [starterBg],
+      tracks: nextTracks,
+      assets: DEFAULT_PROJECT_ASSETS,
       savedAt: new Date().toISOString(),
     };
+    const summary = await saveLocalProject(proj, null, null);
+    setActiveProjectId(summary.id);
+    setProjectName(nextName);
+    setCurrentFilePath(null);
+    setSettings(nextSettings);
+    setTracks(nextTracks);
+    setElements([starterBg]);
+    setProjectAssets(DEFAULT_PROJECT_ASSETS);
+    historyRef.current = { past: [], future: [] };
+    setCanUndo(false);
+    setCanRedo(false);
+    setIsDirty(false);
+    setEditorState((prev) => ({
+      ...prev,
+      currentTime: 0,
+      isPlaying: false,
+      selectedElementId: starterBg.id,
+    }));
+    await refreshSavedProjects();
+    setActiveView('editor');
+  };
+
+  const handleOpenSavedProject = async (id: string) => {
+    const loaded = await loadLocalProject(id);
+    if (!loaded) return;
+    stopAllAudio();
+    const data = loaded.project;
+    setActiveProjectId(id);
+    setProjectName(data.name || 'Untitled Project');
+    setCurrentFilePath(loaded.filePath);
+    setSettings(data.settings);
+    setElements(data.elements);
+    setTracks(data.tracks && data.tracks.length > 0 ? data.tracks : [...DEFAULT_TRACKS]);
+    setProjectAssets(data.assets && Array.isArray(data.assets) ? data.assets : DEFAULT_PROJECT_ASSETS);
+    historyRef.current = { past: [], future: [] };
+    setCanUndo(false);
+    setCanRedo(false);
+    setIsDirty(false);
+    setEditorState((prev) => ({
+      ...prev,
+      currentTime: 0,
+      isPlaying: false,
+      selectedElementId: data.elements[0]?.id || null,
+    }));
+    setActiveView('editor');
+  };
+
+  const handleRenameSavedProject = async (id: string, nextName: string) => {
+    await renameLocalProject(id, nextName);
+    if (activeProjectIdRef.current === id) setProjectName(nextName);
+    await refreshSavedProjects();
+  };
+
+  const handleDuplicateSavedProject = async (id: string) => {
+    await duplicateLocalProject(id);
+    await refreshSavedProjects();
+  };
+
+  const handleDeleteSavedProject = async (id: string) => {
+    await deleteLocalProject(id);
+    if (activeProjectIdRef.current === id) setActiveProjectId(null);
+    await refreshSavedProjects();
+  };
+
+  const handleSaveProject = async (saveAs = false) => {
+    const projectData = buildCurrentProjectSnapshot();
+    const summary = await saveLocalProject(projectData, activeProjectIdRef.current, currentFilePathRef.current);
+    setActiveProjectId(summary.id);
     const res = await saveProjectToDisk(projectData, saveAs ? null : currentFilePathRef.current);
     if (!res.cancelled) {
-      if (res.savedPath) setCurrentFilePath(res.savedPath);
+      if (res.savedPath) {
+        setCurrentFilePath(res.savedPath);
+        await saveLocalProject(projectData, summary.id, res.savedPath);
+      }
       setIsDirty(false);
-      showToast(`Saved "${projectData.name}.rcproj" with embedded media!`);
+      await refreshSavedProjects();
+      showToast(`Saved ${projectData.name}.rcproj`);
     }
   };
 
@@ -545,6 +701,8 @@ export const App: React.FC = () => {
     const opened = await openProjectFromDisk();
     if (!opened) return;
     const data = opened.project;
+    const summary = await saveLocalProject(data, null, opened.path);
+    setActiveProjectId(summary.id);
     setProjectName(data.name || 'Imported Project');
     setCurrentFilePath(opened.path);
     setSettings(data.settings);
@@ -562,16 +720,36 @@ export const App: React.FC = () => {
       isPlaying: false,
       selectedElementId: data.elements[0]?.id || null,
     }));
-    showToast(`Opened "${data.name}"`);
+    await refreshSavedProjects();
+    setActiveView('editor');
+    showToast(`Opened ${data.name}`);
   };
 
-  const handleSelectTemplate = (tpl: ProjectTemplate) => {
+  const handleSelectTemplate = async (tpl: ProjectTemplate) => {
     stopAllAudio();
+    const nextSettings = JSON.parse(JSON.stringify(tpl.settings));
+    const nextTracks = JSON.parse(JSON.stringify(tpl.tracks));
+    const nextElements = JSON.parse(JSON.stringify(tpl.elements));
+    const summary = await saveLocalProject(
+      {
+        version: '2.0',
+        name: tpl.name,
+        settings: nextSettings,
+        tracks: nextTracks,
+        elements: nextElements,
+        assets: DEFAULT_PROJECT_ASSETS,
+        savedAt: new Date().toISOString(),
+      },
+      null,
+      null
+    );
+    setActiveProjectId(summary.id);
     setProjectName(tpl.name);
     setCurrentFilePath(null);
-    setSettings(JSON.parse(JSON.stringify(tpl.settings)));
-    setTracks(JSON.parse(JSON.stringify(tpl.tracks)));
-    setElements(JSON.parse(JSON.stringify(tpl.elements)));
+    setSettings(nextSettings);
+    setTracks(nextTracks);
+    setElements(nextElements);
+    setProjectAssets(DEFAULT_PROJECT_ASSETS);
     historyRef.current = { past: [], future: [] };
     setCanUndo(false);
     setCanRedo(false);
@@ -582,7 +760,8 @@ export const App: React.FC = () => {
       isPlaying: false,
       selectedElementId: tpl.elements[1]?.id || tpl.elements[0]?.id || null,
     }));
-    showToast(`Loaded template: ${tpl.name}`);
+    await refreshSavedProjects();
+    setActiveView('editor');
   };
 
   // Keyboard shortcuts
@@ -594,6 +773,7 @@ export const App: React.FC = () => {
     };
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (activeViewRef.current !== 'editor') return;
       if (e.defaultPrevented) return;
       const inInput = isEditable(e.target);
       const isCtrl = e.ctrlKey || e.metaKey;
@@ -643,6 +823,32 @@ export const App: React.FC = () => {
 
   const selectedElement = elements.find((el) => el.id === editorState.selectedElementId) || null;
 
+  if (activeView === 'home') {
+    return (
+      <>
+        <ProjectsHub
+          projects={savedProjects}
+          licenseTier={license.tier}
+          priceDisplay={license.priceDisplay}
+          onCreateBlank={handleCreateBlankProject}
+          onOpenSavedProject={handleOpenSavedProject}
+          onOpenFromDisk={handleOpenProject}
+          onSelectTemplate={handleSelectTemplate}
+          onRenameProject={handleRenameSavedProject}
+          onDuplicateProject={handleDuplicateSavedProject}
+          onDeleteProject={handleDeleteSavedProject}
+          onOpenUpgrade={() => setIsUpgradeOpen(true)}
+        />
+        <ProUpgradeModal
+          isOpen={isUpgradeOpen}
+          onClose={() => setIsUpgradeOpen(false)}
+          license={license}
+          onLicenseChanged={(next) => setLicense(next)}
+        />
+      </>
+    );
+  }
+
   return (
     <div className="editor-root">
       <Header
@@ -665,7 +871,7 @@ export const App: React.FC = () => {
         onSaveProject={() => handleSaveProject(false)}
         onOpenProject={handleOpenProject}
         onSaveProjectAs={() => handleSaveProject(true)}
-        onOpenTemplates={() => setIsTemplatesOpen(true)}
+        onOpenTemplates={handleGoHome}
         onOpenUpgrade={() => setIsUpgradeOpen(true)}
         licenseTier={license.tier}
         canUndo={canUndo}
@@ -803,14 +1009,6 @@ export const App: React.FC = () => {
           setIsExportModalOpen(false);
           setIsUpgradeOpen(true);
         }}
-      />
-
-      <StartScreenModal
-        isOpen={isTemplatesOpen}
-        onClose={() => setIsTemplatesOpen(false)}
-        onSelectTemplate={handleSelectTemplate}
-        onOpenProject={handleOpenProject}
-        recentProjects={getRecentProjects()}
       />
 
       <ProUpgradeModal

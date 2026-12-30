@@ -5,7 +5,7 @@ import {
   RotateCw,
   Save,
   FolderOpen,
-  LayoutGrid,
+  Home,
   Crown,
 } from 'lucide-react';
 import { CompositionSettings } from '../../types/editor';
@@ -55,7 +55,7 @@ export const Header: React.FC<HeaderProps> = ({
           className="brand-badge"
           style={{ cursor: 'pointer' }}
           onClick={onOpenTemplates}
-          title="Open Project Hub & Templates"
+          title="Back to Projects"
         >
           <img
             src={SAMPLE_ART.logo}
@@ -113,7 +113,7 @@ export const Header: React.FC<HeaderProps> = ({
             className="editor-btn ghost"
             style={{ padding: '4px 6px' }}
             onClick={onSaveProject}
-            title="Save Project Bundle (.rcproj) — Ctrl+S"
+            title="Save Project (Ctrl+S)"
           >
             <Save size={13} color="#60cdff" />
           </button>
@@ -133,10 +133,10 @@ export const Header: React.FC<HeaderProps> = ({
           className="editor-btn"
           style={{ padding: '4px 9px', fontSize: '11px' }}
           onClick={onOpenTemplates}
-          title="New Project / Templates Hub"
+          title="Projects"
         >
-          <LayoutGrid size={13} color="#60cdff" />
-          <span>Templates</span>
+          <Home size={13} color="#60cdff" />
+          <span>Projects</span>
         </button>
 
         {/* Segmented Undo / Redo Pair */}
@@ -173,7 +173,7 @@ export const Header: React.FC<HeaderProps> = ({
             color: isPro ? '#34d399' : '#fcd34d',
             background: isPro ? 'rgba(16, 185, 129, 0.1)' : 'rgba(245, 158, 11, 0.1)',
           }}
-          title={isPro ? 'RetroCut Pro Active' : 'Upgrade to RetroCut Pro ($7.99 one-time)'}
+          title={isPro ? 'RetroCut Pro' : 'RetroCut Pro ($3)'}
         >
           <Crown size={12} />
           <span>{isPro ? 'PRO' : 'Go Pro'}</span>
