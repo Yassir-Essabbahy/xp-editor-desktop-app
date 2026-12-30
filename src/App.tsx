@@ -1,85 +1,84 @@
 import React, { useState, useEffect, useRef } from 'react';
 import './styles/editor.css';
 import { Header } from './components/Header/Header';
-import { AssetLibrary } from './components/Sidebar/AssetLibrary';
+import { FluentSidebar, FluentRailTab } from './components/Sidebar/FluentSidebar';
 import { PropertyInspector } from './components/Inspector/PropertyInspector';
-import { LayersPanel } from './components/Layers/LayersPanel';
 import { CanvasStage } from './components/Preview/CanvasStage';
 import { PlaybackControls } from './components/Preview/PlaybackControls';
 import { Timeline } from './components/Timeline/Timeline';
 import { ExportModal } from './components/Export/ExportModal';
+import { StartScreenModal } from './components/Modals/StartScreenModal';
+import { ProUpgradeModal } from './components/Modals/ProUpgradeModal';
 import { xpSoundGen } from './utils/xpSounds';
-import { 
-  CanvasElement, 
-  CompositionSettings, 
+import {
+  CanvasElement,
+  CompositionSettings,
   EditorState,
   ProjectData,
   ProjectAsset,
-  AudioElement
+  AudioElement,
+  Track,
 } from './types/editor';
 import { evaluateAudioVolume } from './utils/keyframeAnimation';
-import { FolderGit2, Layers } from 'lucide-react';
+import { SAMPLE_ART, XP_ASSISTANT_POSE_MAP, XP_WALLPAPERS } from './utils/xpAssets';
+import { DEFAULT_TRACKS, PROJECT_TEMPLATES, ProjectTemplate } from './utils/templates';
+import { LicenseState, loadLicenseState, RETROCUT_PRO_ADDON_ID } from './utils/licensing';
+import {
+  getRecentProjects,
+  openProjectFromDisk,
+  saveAutoRecovery,
+  saveProjectToDisk,
+} from './utils/projectStorage';
 
 const DEFAULT_PROJECT_ASSETS: ProjectAsset[] = [
-  {
-    id: 'asset-bliss',
-    name: 'Windows XP Bliss Background',
-    type: 'image',
-    src: '/assets/WindowsXp_Background.jpg',
-  },
-  {
-    id: 'asset-paint',
-    name: 'Paint Canvas',
-    type: 'image',
-    src: '/assets/Paint.jpg',
-  },
-  {
-    id: 'asset-cdplayer',
-    name: 'CD Player Display',
-    type: 'image',
-    src: '/assets/CDPlayer.jpg',
-  },
-  {
-    id: 'asset-error',
-    name: 'Critical System Error',
-    type: 'image',
-    src: '/assets/Error.jpg',
-  },
-  {
-    id: 'asset-notepad',
-    name: 'Notepad Document',
-    type: 'image',
-    src: '/assets/Notepad.jpg',
-  },
-  {
-    id: 'asset-clippy',
-    name: 'Clippy Assistant',
-    type: 'image',
-    src: '/assets/xp/assistants/clippy/clippy.png',
-  },
+  { id: 'asset-meadow', name: 'Sunny Meadow Hills', type: 'image', src: XP_WALLPAPERS[0].src },
+  { id: 'asset-ocean', name: 'Azure Ocean Horizon', type: 'image', src: XP_WALLPAPERS[1].src },
+  { id: 'asset-autumn', name: 'Golden Autumn Trail', type: 'image', src: XP_WALLPAPERS[2].src },
+  { id: 'asset-crystal', name: 'Aero Crystal Waves', type: 'image', src: XP_WALLPAPERS[3].src },
+  { id: 'asset-paint', name: 'Retro Paint Canvas', type: 'image', src: SAMPLE_ART.paint },
+  { id: 'asset-player', name: 'Audio Visualizer', type: 'image', src: SAMPLE_ART.player },
+  { id: 'asset-byte', name: 'Byte Desktop Buddy', type: 'image', src: XP_ASSISTANT_POSE_MAP.idle },
 ];
 
 export const App: React.FC = () => {
-  // Project metadata and modals
-  const [projectName, setProjectName] = useState<string>('Windows XP Simulation');
+  const defaultTemplate = PROJECT_TEMPLATES[0];
+
+  const [projectName, setProjectName] = useState<string>('RetroCut Intro');
+  const [currentFilePath, setCurrentFilePath] = useState<string | null>(null);
+  const [isDirty, setIsDirty] = useState<boolean>(false);
+
   const [isExportModalOpen, setIsExportModalOpen] = useState<boolean>(false);
+  const [isTemplatesOpen, setIsTemplatesOpen] = useState<boolean>(false);
+  const [isUpgradeOpen, setIsUpgradeOpen] = useState<boolean>(false);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [railTab, setRailTab] = useState<FluentRailTab>('elements');
+  const [isDrawerOpen, setIsDrawerOpen] = useState<boolean>(true);
+
+  const [license, setLicense] = useState<LicenseState>({
+    tier: 'free',
+    source: 'default',
+    productId: RETROCUT_PRO_ADDON_ID,
+    priceDisplay: '$7.99',
+  });
+
   const [canUndo, setCanUndo] = useState<boolean>(false);
   const [canRedo, setCanRedo] = useState<boolean>(false);
 
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const triggeredAudioRef = useRef<Set<string>>(new Set());
   const activeAudioMapRef = useRef<Map<string, HTMLAudioElement>>(new Map());
+  const lastSnapshotTimeRef = useRef<number>(0);
 
-  // Composition settings (default 10s, fully extendable without upper limit)
-  const [settings, setSettings] = useState<CompositionSettings>({
-    width: 1280,
-    height: 720,
-    fps: 30,
-    duration: 10,
-    aspectRatio: '16:9',
-  });
+  const [settings, setSettings] = useState<CompositionSettings>(() =>
+    JSON.parse(JSON.stringify(defaultTemplate.settings))
+  );
+  const [tracks, setTracks] = useState<Track[]>(() =>
+    JSON.parse(JSON.stringify(DEFAULT_TRACKS))
+  );
+  const [elements, setElements] = useState<CanvasElement[]>(() =>
+    JSON.parse(JSON.stringify(defaultTemplate.elements))
+  );
+  const [projectAssets, setProjectAssets] = useState<ProjectAsset[]>(DEFAULT_PROJECT_ASSETS);
 
-  // Editor interaction state
   const [editorState, setEditorState] = useState<EditorState>({
     currentTime: 0,
     isPlaying: false,
@@ -87,209 +86,49 @@ export const App: React.FC = () => {
     isMuted: false,
     zoom: 1.2,
     previewZoom: 1,
-    selectedElementId: 'win-1',
+    selectedElementId: defaultTemplate.elements[2]?.id || null,
     activeSidebarTab: 'assets',
   });
 
-  // Default visual composition elements (classic XP desktop simulation preset)
-  const [elements, setElements] = useState<CanvasElement[]>([
-    {
-      id: 'bg-1',
-      name: 'Windows XP Bliss Background',
-      type: 'wallpaper',
-      trackId: 'track-1',
-      startTime: 0,
-      duration: 10,
-      x: 0,
-      y: 0,
-      width: 100,
-      height: 100,
-      zIndex: 1,
-      opacity: 1,
-      visible: true,
-      locked: false,
-      imageSrc: '/assets/WindowsXp_Background.jpg',
-    },
-    {
-      id: 'win-1',
-      name: 'untitled - Paint',
-      type: 'xp-window',
-      trackId: 'track-2',
-      startTime: 0,
-      duration: 10,
-      x: 10,
-      y: 8,
-      width: 52,
-      height: 58,
-      zIndex: 10,
-      opacity: 1,
-      visible: true,
-      locked: false,
-      title: 'untitled - Paint',
-      windowType: 'paint',
-      contentImageSrc: '/assets/Paint.jpg',
-      isActive: true,
-      hasMenuBar: true,
-      hasStatusBar: true,
-      statusText: 'For Help, click Help Topics on the Help Menu.',
-    },
-    {
-      id: 'viewer-1',
-      name: 'CD Player Image Viewer',
-      type: 'image-viewer',
-      trackId: 'track-2',
-      startTime: 0.5,
-      duration: 9.5,
-      x: 38,
-      y: 18,
-      width: 55,
-      height: 54,
-      zIndex: 15,
-      opacity: 1,
-      visible: true,
-      locked: false,
-      title: 'CDPlayer.jpg - Windows Picture and Fax Viewer',
-      imageSrc: '/assets/CDPlayer.jpg',
-      imageName: 'CDPlayer.jpg',
-      zoomLevel: 1,
-      rotation: 0,
-      fitMode: 'contain',
-      isActive: true,
-    },
-    {
-      id: 'win-2',
-      name: 'Critical System Error',
-      type: 'xp-window',
-      trackId: 'track-2',
-      startTime: 2,
-      duration: 8,
-      x: 28,
-      y: 35,
-      width: 40,
-      height: 32,
-      zIndex: 20,
-      opacity: 1,
-      visible: true,
-      locked: false,
-      title: 'System Error',
-      windowType: 'error',
-      contentImageSrc: '/assets/Error.jpg',
-      isActive: true,
-      hasMenuBar: false,
-      hasStatusBar: false,
-    },
-    {
-      id: 'taskbar-1',
-      name: 'Windows XP Taskbar',
-      type: 'taskbar',
-      trackId: 'track-1',
-      startTime: 0,
-      duration: 10,
-      x: 0,
-      y: 93,
-      width: 100,
-      height: 7,
-      zIndex: 30,
-      opacity: 1,
-      visible: true,
-      locked: true,
-    },
-    {
-      id: 'cursor-1',
-      name: 'XP Mouse Pointer',
-      type: 'cursor',
-      trackId: 'track-3',
-      startTime: 1,
-      duration: 9,
-      x: 52,
-      y: 44,
-      width: 4,
-      height: 6,
-      zIndex: 50,
-      opacity: 1,
-      visible: true,
-      locked: false,
-      cursorType: 'default',
-    }
-  ]);
+  // Load Microsoft Store / cached license state on boot
+  useEffect(() => {
+    loadLicenseState().then(setLicense).catch(() => {});
+  }, []);
 
-  // Project media assets (persistent in .xpproj and offline safe)
-  const [projectAssets, setProjectAssets] = useState<ProjectAsset[]>(() => {
-    try {
-      const saved = localStorage.getItem('xpeditor_saved_project');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (parsed.assets && Array.isArray(parsed.assets) && parsed.assets.length > 0) {
-          return parsed.assets;
-        }
-      }
-    } catch (e) {}
-    return DEFAULT_PROJECT_ASSETS;
-  });
-
-  const projectAssetsRef = useRef<ProjectAsset[]>(projectAssets);
-  projectAssetsRef.current = projectAssets;
-
-  const handleImportAsset = (asset: ProjectAsset) => {
-    setProjectAssets((prev) => {
-      const exists = prev.some((a) => a.src === asset.src || a.id === asset.id);
-      if (exists) return prev;
-      return [...prev, asset];
-    });
+  const showToast = (msg: string) => {
+    setToastMessage(msg);
+    setTimeout(() => {
+      setToastMessage((prev) => (prev === msg ? null : prev));
+    }, 3000);
   };
 
-  const handleSetWallpaper = (src: string) => {
-    recordSnapshot();
-    setElements((prev) => {
-      const bg = prev.find((el) => el.type === 'wallpaper');
-      if (bg) {
-        return prev.map((el) => el.id === bg.id ? ({ ...el, imageSrc: src } as CanvasElement) : el);
-      } else {
-        const newBg: CanvasElement = {
-          id: `bg-${Date.now()}`,
-          name: 'Windows XP Wallpaper',
-          type: 'wallpaper',
-          trackId: 'track-1',
-          startTime: 0,
-          duration: settingsRef.current.duration,
-          x: 0,
-          y: 0,
-          width: 100,
-          height: 100,
-          zIndex: 1,
-          opacity: 1,
-          visible: true,
-          locked: false,
-          imageSrc: src,
-        };
-        return [newBg, ...prev];
-      }
-    });
-  };
-
-  // Synchronized state references for zero-stale event listeners
+  // Keep refs synchronized for event listeners
   const elementsRef = useRef<CanvasElement[]>(elements);
   elementsRef.current = elements;
-
+  const tracksRef = useRef<Track[]>(tracks);
+  tracksRef.current = tracks;
   const settingsRef = useRef<CompositionSettings>(settings);
   settingsRef.current = settings;
-
   const editorStateRef = useRef<EditorState>(editorState);
   editorStateRef.current = editorState;
-
   const projectNameRef = useRef<string>(projectName);
   projectNameRef.current = projectName;
+  const projectAssetsRef = useRef<ProjectAsset[]>(projectAssets);
+  projectAssetsRef.current = projectAssets;
+  const currentFilePathRef = useRef<string | null>(currentFilePath);
+  currentFilePathRef.current = currentFilePath;
 
-  // Clipboard for copy / paste
   const clipboardRef = useRef<CanvasElement | null>(null);
-
-  // Undo / Redo history stacks (max 50 snapshots)
   const historyRef = useRef<{ past: CanvasElement[][]; future: CanvasElement[][] }>({
     past: [],
     future: [],
   });
 
-  const recordSnapshot = (snapElements = elementsRef.current) => {
+  // Debounced snapshot recording so sliders & typing don't flood the 50-step undo stack
+  const recordSnapshot = (force = false, snapElements = elementsRef.current) => {
+    const now = Date.now();
+    if (!force && now - lastSnapshotTimeRef.current < 350) return;
+    lastSnapshotTimeRef.current = now;
     historyRef.current.past.push(JSON.parse(JSON.stringify(snapElements)));
     if (historyRef.current.past.length > 50) {
       historyRef.current.past.shift();
@@ -297,6 +136,71 @@ export const App: React.FC = () => {
     historyRef.current.future = [];
     setCanUndo(true);
     setCanRedo(false);
+    setIsDirty(true);
+  };
+
+  // Periodic lightweight auto-recovery save
+  useEffect(() => {
+    const timer = setInterval(() => {
+      saveAutoRecovery({
+        version: '2.0',
+        name: projectNameRef.current,
+        settings: settingsRef.current,
+        elements: elementsRef.current,
+        tracks: tracksRef.current,
+        assets: projectAssetsRef.current,
+        savedAt: new Date().toISOString(),
+      });
+    }, 15000);
+    return () => clearInterval(timer);
+  }, []);
+
+  // Warn before closing tab/window with unsaved edits
+  useEffect(() => {
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (!isDirty) return;
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [isDirty]);
+
+  const handleImportAsset = (asset: ProjectAsset) => {
+    setProjectAssets((prev) => {
+      if (prev.some((a) => a.src === asset.src || a.id === asset.id)) return prev;
+      return [...prev, asset];
+    });
+    setIsDirty(true);
+  };
+
+  const handleSetWallpaper = (src: string) => {
+    recordSnapshot(true);
+    setElements((prev) => {
+      const bg = prev.find((el) => el.type === 'wallpaper');
+      if (bg) {
+        return prev.map((el) => (el.id === bg.id ? ({ ...el, imageSrc: src } as CanvasElement) : el));
+      }
+      const newBg: CanvasElement = {
+        id: `bg-${Date.now()}`,
+        name: 'Retro Desktop Wallpaper',
+        type: 'wallpaper',
+        trackId: 'track-1',
+        startTime: 0,
+        duration: settingsRef.current.duration,
+        x: 0,
+        y: 0,
+        width: 100,
+        height: 100,
+        zIndex: 1,
+        opacity: 1,
+        visible: true,
+        locked: false,
+        imageSrc: src,
+        showDesktopIcons: true,
+      };
+      return [newBg, ...prev];
+    });
   };
 
   const handleUndo = () => {
@@ -306,7 +210,6 @@ export const App: React.FC = () => {
     setElements(previous);
     setCanUndo(historyRef.current.past.length > 0);
     setCanRedo(true);
-
     const currSelected = editorStateRef.current.selectedElementId;
     if (currSelected && !previous.some((el) => el.id === currSelected)) {
       setEditorState((prev) => ({ ...prev, selectedElementId: previous[0]?.id || null }));
@@ -320,7 +223,6 @@ export const App: React.FC = () => {
     setElements(next);
     setCanUndo(true);
     setCanRedo(historyRef.current.future.length > 0);
-
     const currSelected = editorStateRef.current.selectedElementId;
     if (currSelected && !next.some((el) => el.id === currSelected)) {
       setEditorState((prev) => ({ ...prev, selectedElementId: next[0]?.id || null }));
@@ -332,9 +234,7 @@ export const App: React.FC = () => {
 
   const stopAllAudio = () => {
     activeAudioMapRef.current.forEach((audio) => {
-      try {
-        audio.pause();
-      } catch (e) {}
+      try { audio.pause(); } catch {}
     });
     activeAudioMapRef.current.clear();
     triggeredAudioRef.current.clear();
@@ -342,11 +242,8 @@ export const App: React.FC = () => {
 
   const handleTogglePlay = () => {
     setEditorState((prev) => {
-      if (prev.isPlaying) {
-        stopAllAudio();
-      } else {
-        triggeredAudioRef.current.clear();
-      }
+      if (prev.isPlaying) stopAllAudio();
+      else triggeredAudioRef.current.clear();
       return { ...prev, isPlaying: !prev.isPlaying };
     });
   };
@@ -359,12 +256,10 @@ export const App: React.FC = () => {
     }));
   };
 
-  // Playback timer loop with synchronized audio & volume keyframe automation
+  // Playback timer loop with synchronized audio + track mute + mediaOffset
   useEffect(() => {
     if (!editorState.isPlaying) {
-      if (animationFrameRef.current) {
-        cancelAnimationFrame(animationFrameRef.current);
-      }
+      if (animationFrameRef.current) cancelAnimationFrame(animationFrameRef.current);
       stopAllAudio();
       return;
     }
@@ -376,57 +271,53 @@ export const App: React.FC = () => {
       lastTimeRef.current = now;
 
       setEditorState((prev) => {
-        const prevTime = prev.currentTime;
-        const nextTime = prevTime + delta;
+        const nextTime = prev.currentTime + delta;
+        const mutedTracks = new Set(tracksRef.current.filter((t) => t.muted).map((t) => t.id));
 
-        // Synchronized audio playback with volume keyframing & fade in / fade out curves
         if (!editorStateRef.current.isMuted) {
           elementsRef.current.forEach((el) => {
-            if (el.type === 'audio') {
-              const isWithinDuration = nextTime >= el.startTime && nextTime <= (el.startTime + el.duration);
-              let audioObj = activeAudioMapRef.current.get(el.id);
+            if (el.type !== 'audio') return;
+            const isTrackMuted = mutedTracks.has(el.trackId);
+            const isWithinDuration = !isTrackMuted && el.visible && nextTime >= el.startTime && nextTime <= el.startTime + el.duration;
+            let audioObj = activeAudioMapRef.current.get(el.id);
 
-              if (isWithinDuration) {
-                const currentVol = evaluateAudioVolume(el, nextTime);
-                if (!audioObj) {
-                  if (el.audioSrc === 'builtin:error') {
-                    if (!triggeredAudioRef.current.has(el.id)) {
-                      triggeredAudioRef.current.add(el.id);
-                      xpSoundGen.playErrorSound(currentVol);
-                    }
-                  } else if (el.audioSrc === 'builtin:balloon') {
-                    if (!triggeredAudioRef.current.has(el.id)) {
-                      triggeredAudioRef.current.add(el.id);
-                      xpSoundGen.playNotificationSound(currentVol);
-                    }
-                  } else if (el.audioSrc === 'builtin:startup') {
-                    if (!triggeredAudioRef.current.has(el.id)) {
-                      triggeredAudioRef.current.add(el.id);
-                      xpSoundGen.playStartupChord(currentVol);
-                    }
-                  } else if (el.audioSrc) {
-                    audioObj = new Audio(el.audioSrc);
-                    audioObj.currentTime = Math.max(0, nextTime - el.startTime);
-                    audioObj.volume = Math.max(0, Math.min(1, currentVol));
-                    audioObj.loop = !!(el as AudioElement).loop;
-                    audioObj.play().catch(() => {});
-                    activeAudioMapRef.current.set(el.id, audioObj);
+            if (isWithinDuration) {
+              const currentVol = evaluateAudioVolume(el, nextTime);
+              if (!audioObj) {
+                if (el.audioSrc === 'builtin:error') {
+                  if (!triggeredAudioRef.current.has(el.id)) {
+                    triggeredAudioRef.current.add(el.id);
+                    xpSoundGen.playErrorSound(currentVol);
                   }
-                } else {
-                  // Continuous real-time volume adjustment for keyframes & fades
+                } else if (el.audioSrc === 'builtin:balloon') {
+                  if (!triggeredAudioRef.current.has(el.id)) {
+                    triggeredAudioRef.current.add(el.id);
+                    xpSoundGen.playNotificationSound(currentVol);
+                  }
+                } else if (el.audioSrc === 'builtin:startup') {
+                  if (!triggeredAudioRef.current.has(el.id)) {
+                    triggeredAudioRef.current.add(el.id);
+                    xpSoundGen.playStartupChord(currentVol);
+                  }
+                } else if (el.audioSrc) {
+                  audioObj = new Audio(el.audioSrc);
+                  const offset = (el as AudioElement).mediaOffset || 0;
+                  audioObj.currentTime = Math.max(0, nextTime - el.startTime + offset);
                   audioObj.volume = Math.max(0, Math.min(1, currentVol));
+                  audioObj.loop = Boolean((el as AudioElement).loop);
+                  audioObj.play().catch(() => {});
+                  activeAudioMapRef.current.set(el.id, audioObj);
                 }
-              } else if (audioObj) {
-                audioObj.pause();
-                activeAudioMapRef.current.delete(el.id);
+              } else {
+                audioObj.volume = Math.max(0, Math.min(1, currentVol));
               }
+            } else if (audioObj) {
+              audioObj.pause();
+              activeAudioMapRef.current.delete(el.id);
             }
           });
         } else {
-          // Muted: silence any active audio
-          activeAudioMapRef.current.forEach((a) => {
-            a.volume = 0;
-          });
+          activeAudioMapRef.current.forEach((a) => { a.volume = 0; });
         }
 
         if (nextTime >= settingsRef.current.duration) {
@@ -443,20 +334,16 @@ export const App: React.FC = () => {
     };
 
     animationFrameRef.current = requestAnimationFrame(loop);
-
     return () => {
-      if (animationFrameRef.current) {
-        cancelAnimationFrame(animationFrameRef.current);
-      }
+      if (animationFrameRef.current) cancelAnimationFrame(animationFrameRef.current);
       stopAllAudio();
     };
   }, [editorState.isPlaying]);
 
-  // Element handlers
   const handleUpdateElement = (id: string, updates: Partial<CanvasElement>) => {
+    setIsDirty(true);
     setElements((prev) => {
       const updated = prev.map((el) => (el.id === id ? ({ ...el, ...updates } as CanvasElement) : el));
-      // Ensure project duration accommodates any lengthened/shifted element
       const maxEnd = Math.max(0, ...updated.map((el) => el.startTime + el.duration));
       if (maxEnd > settingsRef.current.duration) {
         setSettings((s) => ({ ...s, duration: Math.ceil(maxEnd) }));
@@ -466,7 +353,7 @@ export const App: React.FC = () => {
   };
 
   const handleDeleteElement = (id: string) => {
-    recordSnapshot();
+    recordSnapshot(true);
     setElements((prev) => prev.filter((el) => el.id !== id));
     if (editorStateRef.current.selectedElementId === id) {
       setEditorState((prev) => ({ ...prev, selectedElementId: null }));
@@ -474,48 +361,43 @@ export const App: React.FC = () => {
   };
 
   const handleAddElement = (preset: Partial<CanvasElement>) => {
-    recordSnapshot();
-
-    // 1. If adding a wallpaper, update existing background or add wallpaper seamlessly
-    if (preset.type === 'wallpaper' || ((preset as any).imageSrc && preset.name?.toLowerCase().includes('wallpaper'))) {
-      const wallSrc = (preset as any).imageSrc || (preset as any).contentImageSrc || '/assets/WindowsXp_Background.jpg';
-      handleSetWallpaper(wallSrc);
+    recordSnapshot(true);
+    if (preset.type === 'wallpaper') {
+      handleSetWallpaper((preset as any).imageSrc || XP_WALLPAPERS[0].src);
       return;
     }
 
     const newId = `el-${Date.now()}`;
     const highestZ = Math.max(0, ...elementsRef.current.map((el) => el.zIndex)) + 1;
-    const startTime = preset.startTime ?? editorStateRef.current.currentTime;
+    const startTime = preset.startTime ?? Number(editorStateRef.current.currentTime.toFixed(2));
     const duration = preset.duration ?? 5;
 
-    // Bridge contentImageSrc and imageSrc across element types to prevent blank windows
-    const resolvedContentImage = (preset as any).contentImageSrc || ((preset.type === 'xp-window') ? (preset as any).imageSrc : undefined);
-    const resolvedImageSrc = (preset as any).imageSrc || ((preset.type === 'image-viewer') ? (preset as any).contentImageSrc : undefined);
+    const resolvedTrackId =
+      preset.trackId ||
+      (preset.type === 'audio'
+        ? 'track-4'
+        : preset.type === 'cursor' || preset.type === 'text' || preset.type === 'assistant' || preset.type === 'bsod'
+        ? 'track-3'
+        : preset.type === 'taskbar' || preset.type === 'desktop-icon'
+        ? 'track-1'
+        : 'track-2');
 
     const newElement: CanvasElement = {
       id: newId,
       name: preset.name || 'New Element',
       type: preset.type || 'xp-window',
-      trackId: (preset.type === 'cursor' || preset.type === 'text') 
-        ? 'track-3' 
-        : ((preset.type as any) === 'wallpaper' || preset.type === 'taskbar' || preset.type === 'desktop-icon') 
-          ? 'track-1' 
-          : (preset.type === 'audio')
-            ? 'track-4'
-            : 'track-2',
+      trackId: resolvedTrackId,
       startTime,
       duration,
-      x: preset.x ?? 25,
-      y: preset.y ?? 20,
-      width: preset.width ?? 50,
-      height: preset.height ?? 40,
+      x: preset.x ?? 22,
+      y: preset.y ?? 18,
+      width: preset.width ?? 48,
+      height: preset.height ?? 38,
       zIndex: highestZ,
       opacity: 1,
       visible: true,
       locked: false,
       ...preset,
-      ...(resolvedContentImage ? { contentImageSrc: resolvedContentImage } : {}),
-      ...(resolvedImageSrc ? { imageSrc: resolvedImageSrc } : {}),
     } as CanvasElement;
 
     const end = startTime + duration;
@@ -530,41 +412,35 @@ export const App: React.FC = () => {
   const handleSplitClip = (id: string, splitTime: number) => {
     const target = elementsRef.current.find((el) => el.id === id);
     if (!target) return;
-    if (splitTime <= target.startTime || splitTime >= (target.startTime + target.duration)) return;
+    if (splitTime <= target.startTime || splitTime >= target.startTime + target.duration) return;
 
-    recordSnapshot();
+    recordSnapshot(true);
     const firstHalfDuration = splitTime - target.startTime;
     const secondHalfDuration = target.duration - firstHalfDuration;
 
-    // Partition keyframes at the split point so each half keeps only its own
-    // animation, with second-half times re-based to the new clip origin.
     const firstKfs = (target.keyframes || []).filter((k) => k.time < firstHalfDuration - 0.001);
     const secondKfs = (target.keyframes || [])
       .filter((k) => k.time >= firstHalfDuration - 0.001)
       .map((k) => ({ ...k, time: Number((k.time - firstHalfDuration).toFixed(3)) }));
-    let firstDkf: any = undefined;
-    let secondDkf: any = undefined;
-    if ((target as any).dialogueKeyframes) {
-      const dKfs = (target as any).dialogueKeyframes as any[];
-      firstDkf = dKfs.filter((k) => k.time < firstHalfDuration - 0.001);
-      secondDkf = dKfs
-        .filter((k) => k.time >= firstHalfDuration - 0.001)
-        .map((k) => ({ ...k, time: Number((k.time - firstHalfDuration).toFixed(3)) }));
-    }
+
+    const nextMediaOffset =
+      target.type === 'audio' || target.type === 'video'
+        ? Number((((target as any).mediaOffset || 0) + firstHalfDuration).toFixed(3))
+        : undefined;
 
     const updatedOriginal: CanvasElement = {
       ...target,
-      duration: firstHalfDuration,
+      duration: Number(firstHalfDuration.toFixed(3)),
       keyframes: firstKfs,
-      ...(firstDkf !== undefined ? { dialogueKeyframes: firstDkf } : {}),
     } as CanvasElement;
+
     const secondPart: CanvasElement = {
       ...target,
       id: `${target.id}-split-${Date.now()}`,
-      startTime: splitTime,
-      duration: secondHalfDuration,
+      startTime: Number(splitTime.toFixed(3)),
+      duration: Number(secondHalfDuration.toFixed(3)),
       keyframes: secondKfs,
-      ...(secondDkf !== undefined ? { dialogueKeyframes: secondDkf } : {}),
+      ...(nextMediaOffset !== undefined ? { mediaOffset: nextMediaOffset } : {}),
     } as CanvasElement;
 
     setElements((prev) => [
@@ -574,23 +450,46 @@ export const App: React.FC = () => {
   };
 
   const handleReorderLayer = (id: string, direction: 'up' | 'down') => {
-    recordSnapshot();
+    recordSnapshot(true);
     const target = elementsRef.current.find((el) => el.id === id);
     if (!target) return;
     const newZ = direction === 'up' ? target.zIndex + 2 : Math.max(1, target.zIndex - 2);
     handleUpdateElement(id, { zIndex: newZ });
   };
 
+  const handleAddTrack = (type: Track['type']) => {
+    if (tracks.length >= 4 && license.tier !== 'pro') {
+      setIsUpgradeOpen(true);
+      return;
+    }
+    const idx = tracks.length + 1;
+    const colors = ['#ec4899', '#06b6d4', '#84cc16', '#f97316'];
+    const newTrack: Track = {
+      id: `track-${Date.now()}`,
+      name: `Custom Track ${idx}`,
+      type,
+      color: colors[idx % colors.length],
+    };
+    setTracks((prev) => [newTrack, ...prev]);
+    setIsDirty(true);
+  };
+
+  const handleToggleTrackMute = (trackId: string) => {
+    setTracks((prev) => prev.map((t) => (t.id === trackId ? { ...t, muted: !t.muted } : t)));
+  };
+
+  const handleToggleTrackLock = (trackId: string) => {
+    setTracks((prev) => prev.map((t) => (t.id === trackId ? { ...t, locked: !t.locked } : t)));
+  };
+
   const handleCopy = () => {
     const selected = elementsRef.current.find((el) => el.id === editorStateRef.current.selectedElementId);
-    if (selected) {
-      clipboardRef.current = JSON.parse(JSON.stringify(selected));
-    }
+    if (selected) clipboardRef.current = JSON.parse(JSON.stringify(selected));
   };
 
   const handlePaste = () => {
     if (!clipboardRef.current) return;
-    recordSnapshot();
+    recordSnapshot(true);
     const newId = `el-${Date.now()}`;
     const highestZ = Math.max(0, ...elementsRef.current.map((el) => el.zIndex)) + 1;
     const pasted: CanvasElement = {
@@ -602,10 +501,6 @@ export const App: React.FC = () => {
       startTime: editorStateRef.current.currentTime,
       zIndex: highestZ,
     };
-    const end = pasted.startTime + pasted.duration;
-    if (end > settingsRef.current.duration) {
-      setSettings((s) => ({ ...s, duration: Math.ceil(end) }));
-    }
     setElements((prev) => [...prev, pasted]);
     setEditorState((prev) => ({ ...prev, selectedElementId: newId }));
   };
@@ -613,7 +508,7 @@ export const App: React.FC = () => {
   const handleDuplicate = () => {
     const selected = elementsRef.current.find((el) => el.id === editorStateRef.current.selectedElementId);
     if (!selected) return;
-    recordSnapshot();
+    recordSnapshot(true);
     const newId = `el-${Date.now()}`;
     const highestZ = Math.max(0, ...elementsRef.current.map((el) => el.zIndex)) + 1;
     const duplicated: CanvasElement = {
@@ -622,177 +517,104 @@ export const App: React.FC = () => {
       name: `${selected.name} (Copy)`,
       x: Math.min(80, selected.x + 3),
       y: Math.min(80, selected.y + 3),
-      startTime: selected.startTime,
       zIndex: highestZ,
     };
     setElements((prev) => [...prev, duplicated]);
     setEditorState((prev) => ({ ...prev, selectedElementId: newId }));
   };
 
-  const handleSaveProject = (customName?: string) => {
-    const nameToUse = customName || projectNameRef.current;
+  const handleSaveProject = async (saveAs = false) => {
     const projectData: ProjectData = {
-      version: '1.0',
-      name: nameToUse,
+      version: '2.0',
+      name: projectNameRef.current,
       settings: settingsRef.current,
       elements: elementsRef.current,
+      tracks: tracksRef.current,
       assets: projectAssetsRef.current,
       savedAt: new Date().toISOString(),
     };
-
-    try {
-      localStorage.setItem('xpeditor_saved_project', JSON.stringify(projectData));
-    } catch (e) {
-      console.warn('LocalStorage save failed:', e);
-    }
-
-    const jsonStr = JSON.stringify(projectData, null, 2);
-    const blob = new Blob([jsonStr], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${nameToUse.replace(/[^a-zA-Z0-9_-]/g, '_') || 'xp_simulation'}.xpproj`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-  };
-
-  const handleSaveProjectAs = () => {
-    const newName = window.prompt('Save Project As - Enter project name:', projectNameRef.current);
-    if (newName && newName.trim()) {
-      setProjectName(newName.trim());
-      handleSaveProject(newName.trim());
+    const res = await saveProjectToDisk(projectData, saveAs ? null : currentFilePathRef.current);
+    if (!res.cancelled) {
+      if (res.savedPath) setCurrentFilePath(res.savedPath);
+      setIsDirty(false);
+      showToast(`Saved "${projectData.name}.rcproj" with embedded media!`);
     }
   };
 
-  const handleOpenProject = () => {
-    if (fileInputRef.current) {
-      fileInputRef.current.value = '';
-      fileInputRef.current.click();
-    }
+  const handleOpenProject = async () => {
+    const opened = await openProjectFromDisk();
+    if (!opened) return;
+    const data = opened.project;
+    setProjectName(data.name || 'Imported Project');
+    setCurrentFilePath(opened.path);
+    setSettings(data.settings);
+    setElements(data.elements);
+    setTracks(data.tracks && data.tracks.length > 0 ? data.tracks : [...DEFAULT_TRACKS]);
+    if (data.assets && Array.isArray(data.assets)) setProjectAssets(data.assets);
+    historyRef.current = { past: [], future: [] };
+    setCanUndo(false);
+    setCanRedo(false);
+    setIsDirty(false);
+    stopAllAudio();
+    setEditorState((prev) => ({
+      ...prev,
+      currentTime: 0,
+      isPlaying: false,
+      selectedElementId: data.elements[0]?.id || null,
+    }));
+    showToast(`Opened "${data.name}"`);
   };
 
-  const handleFileSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      try {
-        const text = event.target?.result as string;
-        const data = JSON.parse(text) as ProjectData;
-        if (data && data.elements && data.settings) {
-          setProjectName(data.name || 'Imported Project');
-          setSettings(data.settings);
-          setElements(data.elements);
-          if (data.assets && Array.isArray(data.assets)) {
-            setProjectAssets(data.assets);
-          }
-          triggeredAudioRef.current.clear();
-          historyRef.current = { past: [], future: [] };
-          setCanUndo(false);
-          setCanRedo(false);
-          setEditorState((prev) => ({
-            ...prev,
-            currentTime: 0,
-            isPlaying: false,
-            selectedElementId: data.elements[0]?.id || null,
-          }));
-        } else {
-          alert('Invalid project file format: missing settings or elements.');
-        }
-      } catch (err) {
-        console.error('Failed to parse project file:', err);
-        alert('Could not open file: invalid project JSON format.');
-      }
-    };
-    reader.readAsText(file);
+  const handleSelectTemplate = (tpl: ProjectTemplate) => {
+    stopAllAudio();
+    setProjectName(tpl.name);
+    setCurrentFilePath(null);
+    setSettings(JSON.parse(JSON.stringify(tpl.settings)));
+    setTracks(JSON.parse(JSON.stringify(tpl.tracks)));
+    setElements(JSON.parse(JSON.stringify(tpl.elements)));
+    historyRef.current = { past: [], future: [] };
+    setCanUndo(false);
+    setCanRedo(false);
+    setIsDirty(false);
+    setEditorState((prev) => ({
+      ...prev,
+      currentTime: 0,
+      isPlaying: false,
+      selectedElementId: tpl.elements[1]?.id || tpl.elements[0]?.id || null,
+    }));
+    showToast(`Loaded template: ${tpl.name}`);
   };
 
-  // Keyboard shortcut listener (robust, zero stale-state, preserves text editing)
+  // Keyboard shortcuts
   useEffect(() => {
-    const isEditableTarget = (target: EventTarget | null): boolean => {
+    const isEditable = (target: EventTarget | null) => {
       if (!target || !(target instanceof HTMLElement)) return false;
-      const tagName = target.tagName.toLowerCase();
-      if (tagName === 'input' || tagName === 'textarea' || tagName === 'select') {
-        return true;
-      }
-      if (target.isContentEditable) {
-        return true;
-      }
-      return false;
+      const tag = target.tagName.toLowerCase();
+      return tag === 'input' || tag === 'textarea' || tag === 'select' || target.isContentEditable;
     };
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      // A keyframe deletion in the Timeline calls preventDefault() — never
-      // escalate that into deleting the whole clip.
       if (e.defaultPrevented) return;
-      const inInput = isEditableTarget(e.target);
+      const inInput = isEditable(e.target);
       const isCtrl = e.ctrlKey || e.metaKey;
 
-      // 1. Project Shortcuts (work even inside inputs)
-      if (isCtrl && e.shiftKey && e.code === 'KeyS') {
+      if (isCtrl && e.code === 'KeyS') {
         e.preventDefault();
-        handleSaveProjectAs();
+        handleSaveProject(e.shiftKey);
         return;
       }
-      if (isCtrl && !e.shiftKey && e.code === 'KeyS') {
-        e.preventDefault();
-        handleSaveProject();
-        return;
-      }
-
-      // 2. Escape cancels current input focus or deselects element
       if (e.code === 'Escape') {
-        if (inInput) {
-          (e.target as HTMLElement).blur();
-        } else {
-          setEditorState((prev) => ({ ...prev, selectedElementId: null }));
-        }
+        if (inInput) (e.target as HTMLElement).blur();
+        else setEditorState((prev) => ({ ...prev, selectedElementId: null }));
         return;
       }
-
-      // If user is typing in a text field, DO NOT trigger editor canvas/timeline shortcuts!
       if (inInput) return;
 
-      // 3. Undo / Redo
-      if (isCtrl && !e.shiftKey && e.code === 'KeyZ') {
-        e.preventDefault();
-        handleUndo();
-        return;
-      }
-      if ((isCtrl && e.shiftKey && e.code === 'KeyZ') || (isCtrl && e.code === 'KeyY')) {
-        e.preventDefault();
-        handleRedo();
-        return;
-      }
-
-      // 4. Clipboard & Selection
-      if (isCtrl && e.code === 'KeyC') {
-        e.preventDefault();
-        handleCopy();
-        return;
-      }
-      if (isCtrl && e.code === 'KeyV') {
-        e.preventDefault();
-        handlePaste();
-        return;
-      }
-      if (isCtrl && e.code === 'KeyD') {
-        e.preventDefault();
-        handleDuplicate();
-        return;
-      }
-      if (isCtrl && e.code === 'KeyA') {
-        e.preventDefault();
-        if (elementsRef.current.length > 0) {
-          setEditorState((prev) => ({ ...prev, selectedElementId: elementsRef.current[0].id }));
-        }
-        return;
-      }
-
-      // 5. Delete / Backspace
+      if (isCtrl && !e.shiftKey && e.code === 'KeyZ') { e.preventDefault(); handleUndo(); return; }
+      if ((isCtrl && e.shiftKey && e.code === 'KeyZ') || (isCtrl && e.code === 'KeyY')) { e.preventDefault(); handleRedo(); return; }
+      if (isCtrl && e.code === 'KeyC') { e.preventDefault(); handleCopy(); return; }
+      if (isCtrl && e.code === 'KeyV') { e.preventDefault(); handlePaste(); return; }
+      if (isCtrl && e.code === 'KeyD') { e.preventDefault(); handleDuplicate(); return; }
       if (e.code === 'Delete' || e.code === 'Backspace') {
         if (editorStateRef.current.selectedElementId) {
           e.preventDefault();
@@ -800,58 +622,36 @@ export const App: React.FC = () => {
         }
         return;
       }
+      if (e.code === 'Space') { e.preventDefault(); handleTogglePlay(); return; }
 
-      // 6. Play / Pause
-      if (e.code === 'Space') {
-        e.preventDefault();
-        handleTogglePlay();
-        return;
-      }
-
-      // 7. Timeline navigation
-      const fps = settingsRef.current.fps || 30;
-      const frameDuration = 1 / fps;
-      const currTime = editorStateRef.current.currentTime;
-      const totalDur = settingsRef.current.duration;
-
-      if (e.code === 'ArrowLeft') {
-        e.preventDefault();
-        const step = e.shiftKey ? 1.0 : frameDuration;
-        handleSeek(Math.max(0, currTime - step));
-        return;
-      }
-      if (e.code === 'ArrowRight') {
-        e.preventDefault();
-        const step = e.shiftKey ? 1.0 : frameDuration;
-        handleSeek(Math.min(totalDur, currTime + step));
-        return;
-      }
-      if (e.code === 'Home') {
-        e.preventDefault();
-        handleSeek(0);
-        return;
-      }
-      if (e.code === 'End') {
-        e.preventDefault();
-        handleSeek(totalDur);
-        return;
-      }
+      const frameDur = 1 / (settingsRef.current.fps || 30);
+      if (e.code === 'ArrowLeft') { e.preventDefault(); handleSeek(editorStateRef.current.currentTime - (e.shiftKey ? 1 : frameDur)); }
+      if (e.code === 'ArrowRight') { e.preventDefault(); handleSeek(editorStateRef.current.currentTime + (e.shiftKey ? 1 : frameDur)); }
+      if (e.code === 'Home') { e.preventDefault(); handleSeek(0); }
+      if (e.code === 'End') { e.preventDefault(); handleSeek(settingsRef.current.duration); }
     };
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
+  // Filter out elements on muted visual tracks for preview & export parity
+  const mutedTrackIds = new Set(tracks.filter((t) => t.muted).map((t) => t.id));
+  const activeElements = elements.map((el) =>
+    mutedTrackIds.has(el.trackId) ? { ...el, visible: false } : el
+  );
+
   const selectedElement = elements.find((el) => el.id === editorState.selectedElementId) || null;
 
   return (
     <div className="editor-root">
-      {/* 1. Modern Neutral Top Navigation & Controls */}
       <Header
         projectName={projectName}
-        onUpdateProjectName={setProjectName}
+        isDirty={isDirty}
+        onUpdateProjectName={(n) => { setProjectName(n); setIsDirty(true); }}
         settings={settings}
         onUpdateSettings={(newS) => {
+          setIsDirty(true);
           setSettings((prev) => {
             const updated = { ...prev, ...newS };
             if (newS.duration !== undefined) {
@@ -862,111 +662,67 @@ export const App: React.FC = () => {
           });
         }}
         onExportClick={() => setIsExportModalOpen(true)}
-        onSaveProject={() => handleSaveProject()}
+        onSaveProject={() => handleSaveProject(false)}
         onOpenProject={handleOpenProject}
-        onSaveProjectAs={handleSaveProjectAs}
+        onSaveProjectAs={() => handleSaveProject(true)}
+        onOpenTemplates={() => setIsTemplatesOpen(true)}
+        onOpenUpgrade={() => setIsUpgradeOpen(true)}
+        licenseTier={license.tier}
         canUndo={canUndo}
         canRedo={canRedo}
         onUndo={handleUndo}
         onRedo={handleRedo}
-        onAddElement={(type) => {
-          if (type === 'image-viewer') {
-            handleAddElement({
-              name: 'Picture Viewer',
-              type: 'image-viewer',
-              title: 'photo.jpg - Windows Picture and Fax Viewer',
-              imageSrc: '/assets/Paint.jpg',
-              imageName: 'photo.jpg',
-              zoomLevel: 1,
-              rotation: 0,
-              fitMode: 'contain',
-              isActive: true,
-              width: 56,
-              height: 52,
-            });
-          } else if (type === 'xp-window') {
-            handleAddElement({
-              name: 'Notepad Window',
-              type: 'xp-window',
-              title: 'Untitled - Notepad',
-              windowType: 'notepad',
-              contentImageSrc: '/assets/Notepad.jpg',
-              hasMenuBar: true,
-              hasStatusBar: true,
-            });
-          } else if (type === 'dialog') {
-            handleAddElement({
-              name: 'System Error Alert',
-              type: 'dialog',
-              dialogTitle: 'System Error',
-              message: 'A fatal exception 0E has occurred at 0028:C0011E36 in VXD VMM(01).',
-              iconType: 'error',
-              buttonLayout: 'ok',
-              width: 38,
-              height: 25,
-            });
-          } else if (type === 'cursor') {
-            handleAddElement({
-              name: 'Mouse Pointer',
-              type: 'cursor',
-              cursorType: 'default',
-            });
-          }
-        }}
       />
 
-      {/* 2. Main Workspace */}
+      {/* Main Workspace */}
       <div className="editor-workspace">
-        {/* Left Sidebar: Assets & Layers */}
-        <aside className="editor-sidebar" onClick={(e) => e.stopPropagation()}>
-          <div className="sidebar-tabs">
-            <button
-              className={`sidebar-tab-btn ${editorState.activeSidebarTab === 'assets' ? 'active' : ''}`}
-              onClick={() => setEditorState((prev) => ({ ...prev, activeSidebarTab: 'assets' }))}
-            >
-              <FolderGit2 size={14} />
-              <span>Assets</span>
-            </button>
-            <button
-              className={`sidebar-tab-btn ${editorState.activeSidebarTab === 'layers' ? 'active' : ''}`}
-              onClick={() => setEditorState((prev) => ({ ...prev, activeSidebarTab: 'layers' }))}
-            >
-              <Layers size={14} />
-              <span>Layers</span>
-            </button>
-          </div>
+        <FluentSidebar
+          activeTab={railTab}
+          isDrawerOpen={isDrawerOpen}
+          onSelectTab={setRailTab}
+          onToggleDrawer={setIsDrawerOpen}
+          settings={settings}
+          onUpdateSettings={(newS) => {
+            setIsDirty(true);
+            setSettings((prev) => {
+              const updated = { ...prev, ...newS };
+              if (newS.duration !== undefined) {
+                const minNeeded = Math.max(1, ...elementsRef.current.map((el) => el.startTime + el.duration));
+                updated.duration = Math.max(minNeeded, newS.duration);
+              }
+              return updated;
+            });
+          }}
+          elements={elements}
+          selectedElementId={editorState.selectedElementId}
+          projectAssets={projectAssets}
+          licenseTier={license.tier}
+          onOpenUpgrade={() => setIsUpgradeOpen(true)}
+          onAddElement={handleAddElement}
+          onImportAsset={handleImportAsset}
+          onSetWallpaper={handleSetWallpaper}
+          onSelectElement={(id) => setEditorState((prev) => ({ ...prev, selectedElementId: id }))}
+          onUpdateElement={handleUpdateElement}
+          onDeleteElement={handleDeleteElement}
+          onReorderLayer={handleReorderLayer}
+        />
 
-          <div className="sidebar-content">
-            {editorState.activeSidebarTab === 'assets' && (
-              <AssetLibrary 
-                onAddElement={handleAddElement} 
-                projectAssets={projectAssets}
-                onImportAsset={handleImportAsset}
-                onSetWallpaper={handleSetWallpaper}
-              />
-            )}
-            {editorState.activeSidebarTab === 'layers' && (
-              <LayersPanel
-                elements={elements}
-                selectedElementId={editorState.selectedElementId}
-                onSelectElement={(id) => setEditorState((prev) => ({ ...prev, selectedElementId: id }))}
-                onUpdateElement={handleUpdateElement}
-                onDeleteElement={handleDeleteElement}
-                onReorderLayer={handleReorderLayer}
-              />
-            )}
-          </div>
-        </aside>
-
-        {/* Center Stage & Monitor Area */}
+        {/* Center Stage */}
         <section className="editor-stage-area">
           <CanvasStage
-            elements={elements}
+            elements={activeElements}
             currentTime={editorState.currentTime}
             settings={settings}
             selectedElementId={editorState.selectedElementId}
             previewZoom={editorState.previewZoom}
             isPlaying={editorState.isPlaying}
+            isMuted={editorState.isMuted}
+            licenseTier={license.tier}
+            onUpdateSettings={(newS) => {
+              setIsDirty(true);
+              setSettings((prev) => ({ ...prev, ...newS }));
+            }}
+            onOpenUpgrade={() => setIsUpgradeOpen(true)}
             onSelectElement={(id) => setEditorState((prev) => ({ ...prev, selectedElementId: id }))}
             onUpdateElement={handleUpdateElement}
             onZoomChange={(zoom) => setEditorState((prev) => ({ ...prev, previewZoom: zoom }))}
@@ -974,7 +730,6 @@ export const App: React.FC = () => {
             onSeek={handleSeek}
           />
 
-          {/* Transport / Playback Controls Bar */}
           <PlaybackControls
             currentTime={editorState.currentTime}
             duration={settings.duration}
@@ -985,19 +740,16 @@ export const App: React.FC = () => {
             onToggleLoop={() => setEditorState((prev) => ({ ...prev, isLooping: !prev.isLooping }))}
             onToggleMute={() => setEditorState((prev) => ({ ...prev, isMuted: !prev.isMuted }))}
             onSeek={handleSeek}
-            onStepFrame={(frames) => {
-              const delta = frames * (1 / settings.fps);
-              handleSeek(editorState.currentTime + delta);
-            }}
+            onStepFrame={(frames) => handleSeek(editorState.currentTime + frames * (1 / settings.fps))}
           />
         </section>
 
-        {/* Dedicated Right Panel: Inspector ALWAYS mounted and visible */}
+        {/* Right Property Inspector */}
         <aside className="editor-inspector" onClick={(e) => e.stopPropagation()}>
           <div className="panel-header">
             <span>Inspector</span>
             {selectedElement && (
-              <span style={{ fontSize: '11px', color: 'var(--text-muted)', fontWeight: 400 }}>
+              <span style={{ fontSize: '10px', color: 'var(--text-muted)', fontWeight: 400, maxWidth: '140px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                 {selectedElement.name}
               </span>
             )}
@@ -1010,6 +762,7 @@ export const App: React.FC = () => {
               projectAssets={projectAssets}
               onImportAsset={handleImportAsset}
               currentTime={editorState.currentTime}
+              projectDuration={settings.duration}
               onSeek={handleSeek}
               onInteractionStart={() => recordSnapshot()}
             />
@@ -1017,9 +770,10 @@ export const App: React.FC = () => {
         </aside>
       </div>
 
-      {/* 3. Bottom Multi-Track Timeline */}
+      {/* Bottom Multi-Track Timeline */}
       <Timeline
         elements={elements}
+        tracks={tracks}
         currentTime={editorState.currentTime}
         duration={settings.duration}
         zoom={editorState.zoom}
@@ -1030,29 +784,63 @@ export const App: React.FC = () => {
         onDeleteElement={handleDeleteElement}
         onSplitClip={handleSplitClip}
         onZoomChange={(zoom) => setEditorState((prev) => ({ ...prev, zoom }))}
-        onExtendDuration={(newDur) => {
-          setSettings((prev) => ({ ...prev, duration: newDur }));
-        }}
+        onExtendDuration={(newDur) => setSettings((prev) => ({ ...prev, duration: newDur }))}
         onInteractionStart={() => recordSnapshot()}
+        onAddTrack={handleAddTrack}
+        onToggleTrackMute={handleToggleTrackMute}
+        onToggleTrackLock={handleToggleTrackLock}
       />
 
-      {/* Hidden file input for opening projects */}
-      <input
-        ref={fileInputRef}
-        type="file"
-        accept=".xpproj,application/json"
-        style={{ display: 'none' }}
-        onChange={handleFileSelected}
-      />
-
-      {/* Export MP4 Modal */}
+      {/* Modals */}
       <ExportModal
         isOpen={isExportModalOpen}
         onClose={() => setIsExportModalOpen(false)}
         settings={settings}
-        elements={elements}
+        elements={activeElements}
         projectName={projectName}
+        licenseTier={license.tier}
+        onOpenUpgrade={() => {
+          setIsExportModalOpen(false);
+          setIsUpgradeOpen(true);
+        }}
       />
+
+      <StartScreenModal
+        isOpen={isTemplatesOpen}
+        onClose={() => setIsTemplatesOpen(false)}
+        onSelectTemplate={handleSelectTemplate}
+        onOpenProject={handleOpenProject}
+        recentProjects={getRecentProjects()}
+      />
+
+      <ProUpgradeModal
+        isOpen={isUpgradeOpen}
+        onClose={() => setIsUpgradeOpen(false)}
+        license={license}
+        onLicenseChanged={(next) => setLicense(next)}
+      />
+
+      {/* Subtle Toast Notification */}
+      {toastMessage && (
+        <div
+          style={{
+            position: 'fixed',
+            bottom: '20px',
+            right: '20px',
+            background: 'rgba(16, 20, 28, 0.94)',
+            border: '1px solid var(--accent)',
+            color: '#fff',
+            padding: '10px 16px',
+            borderRadius: '8px',
+            fontSize: '12px',
+            fontWeight: 500,
+            boxShadow: '0 10px 30px rgba(0,0,0,0.6)',
+            zIndex: 200,
+          }}
+        >
+          {toastMessage}
+        </div>
+      )}
     </div>
   );
 };

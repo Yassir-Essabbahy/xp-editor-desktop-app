@@ -1,18 +1,18 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
-  "productName": "XpEditor",
-  "version": "0.1.0",
-  "identifier": "com.xpstudio.editor",
+  "productName": "RetroCut",
+  "version": "1.0.0",
+  "identifier": "com.retrocut.studio",
   "build": {
     "frontendDist": "../dist",
     "devUrl": "http://localhost:5173",
-    "beforeDevCommand": "npm.cmd run dev",
-    "beforeBuildCommand": "npm.cmd run build"
+    "beforeDevCommand": "npm run dev",
+    "beforeBuildCommand": "npm run build"
   },
   "app": {
     "windows": [
       {
-        "title": "XP Studio - Video Editor",
+        "title": "RetroCut — Retro Desktop Video Editor",
         "width": 1440,
         "height": 900,
         "minWidth": 1024,
@@ -22,12 +22,16 @@
       }
     ],
     "security": {
-      "csp": null
+      "csp": "default-src 'self' asset: https://asset.localhost; img-src 'self' data: blob: asset: https://asset.localhost; media-src 'self' data: blob: asset: https://asset.localhost; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self' blob: data: asset: https://asset.localhost; worker-src 'self' blob:"
     }
   },
   "bundle": {
     "active": true,
-    "targets": "all",
+    "targets": ["msi", "nsis"],
+    "publisher": "RetroCut Studio",
+    "shortDescription": "Retro 2000s desktop-style video editor",
+    "longDescription": "Create nostalgic early-2000s desktop videos, error cascades, terminal stories, and retro social clips with built-in offline H.264 MP4 and GIF export.",
+    "category": "Video",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -35,8 +39,13 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
-    "android": {
-      "debugApplicationIdSuffix": ".debug"
-    }
+    "fileAssociations": [
+      {
+        "ext": ["rcproj", "xpproj"],
+        "name": "RetroCut Project",
+        "description": "RetroCut Studio Video Project Bundle",
+        "mimeType": "application/x-retrocut-project"
+      }
+    ]
   }
 }

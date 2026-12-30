@@ -100,7 +100,7 @@ export const PlaybackControls: React.FC<PlaybackControlsProps> = ({
       <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
         <button 
           className={`transport-btn ${isLooping ? 'active' : ''}`}
-          style={isLooping ? { color: 'var(--accent)', borderColor: 'var(--accent)' } : undefined}
+          style={isLooping ? { color: 'var(--accent-cyan)', borderColor: 'rgba(96,205,255,0.4)' } : undefined}
           title={isLooping ? 'Disable Loop' : 'Enable Loop Playback'}
           onClick={onToggleLoop}
         >
@@ -108,7 +108,7 @@ export const PlaybackControls: React.FC<PlaybackControlsProps> = ({
         </button>
         <button 
           className={`transport-btn ${isMuted ? 'active' : ''}`}
-          style={isMuted ? { color: '#ef4444', borderColor: '#ef4444' } : undefined}
+          style={isMuted ? { color: '#ef4444', borderColor: 'rgba(239,68,68,0.4)' } : undefined}
           title={isMuted ? 'Unmute Audio' : 'Mute Audio'}
           onClick={onToggleMute}
         >

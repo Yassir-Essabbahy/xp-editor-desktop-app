@@ -60,6 +60,7 @@ import {
   removeDialogueKeyframe
 } from '../../utils/keyframeAnimation';
 import { XP_WALLPAPERS, XP_ICONS, XP_CURSORS, XP_ASSISTANT_POSES } from '../../utils/xpAssets';
+import { RetroElementsInspector } from './RetroElementsInspector';
 
 interface PropertyInspectorProps {
   selectedElement: CanvasElement | null;
@@ -68,6 +69,7 @@ interface PropertyInspectorProps {
   projectAssets?: ProjectAsset[];
   onImportAsset?: (asset: ProjectAsset) => void;
   currentTime?: number;
+  projectDuration?: number;
   onSeek?: (time: number) => void;
   onInteractionStart?: () => void;
 }
@@ -79,12 +81,14 @@ export const PropertyInspector: React.FC<PropertyInspectorProps> = ({
   projectAssets = [],
   onImportAsset,
   currentTime,
+  projectDuration = 10,
   onSeek,
   onInteractionStart,
 }) => {
   const [lockAspectRatio, setLockAspectRatio] = useState(false);
   const [selectedEasing, setSelectedEasing] = useState<KeyframeEasing>('linear');
   const [selectedDkfId, setSelectedDkfId] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<'style' | 'motion' | 'timing'>('style');
 
   if (!selectedElement) {
     return (
@@ -286,37 +290,50 @@ export const PropertyInspector: React.FC<PropertyInspectorProps> = ({
   const assistant = isAssistant ? (selectedElement as AssistantElement) : null;
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
-      {/* Title & Quick Actions */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid var(--border-color)', paddingBottom: '12px' }}>
-        <div style={{ display: 'flex', flexDirection: 'column' }}>
-          <span style={{ fontSize: '13px', fontWeight: 600, color: '#fff' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+      {/* Sticky Title & Quick Actions */}
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          borderBottom: '1px solid var(--border-color)',
+          paddingBottom: '10px',
+          position: 'sticky',
+          top: '-12px',
+          background: 'var(--bg-surface)',
+          zIndex: 8,
+          paddingTop: '2px',
+        }}
+      >
+        <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+          <span style={{ fontSize: '12px', fontWeight: 600, color: '#fff', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
             {selectedElement.name}
           </span>
-          <span style={{ fontSize: '10px', color: 'var(--accent)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+          <span style={{ fontSize: '10px', color: 'var(--accent-cyan)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
             {selectedElement.type}
           </span>
         </div>
-        <div style={{ display: 'flex', gap: '6px' }}>
-          <button 
+        <div style={{ display: 'flex', gap: '4px', flexShrink: 0 }}>
+          <button
             className="editor-btn"
-            style={{ padding: '5px' }}
+            style={{ padding: '4px' }}
             title={selectedElement.visible ? 'Hide Element' : 'Show Element'}
             onClick={() => onUpdateElement(selectedElement.id, { visible: !selectedElement.visible })}
           >
             {selectedElement.visible ? <Eye size={13} /> : <EyeOff size={13} />}
           </button>
-          <button 
+          <button
             className="editor-btn"
-            style={{ padding: '5px' }}
+            style={{ padding: '4px' }}
             title={selectedElement.locked ? 'Unlock Element' : 'Lock Element'}
             onClick={() => onUpdateElement(selectedElement.id, { locked: !selectedElement.locked })}
           >
             {selectedElement.locked ? <Lock size={13} /> : <Unlock size={13} />}
           </button>
-          <button 
+          <button
             className="editor-btn"
-            style={{ padding: '5px', color: 'var(--danger)', borderColor: 'rgba(239, 68, 68, 0.3)' }}
+            style={{ padding: '4px', color: 'var(--danger)', borderColor: 'rgba(239, 68, 68, 0.3)' }}
             title="Delete Element"
             onClick={() => onDeleteElement(selectedElement.id)}
           >
@@ -325,429 +342,517 @@ export const PropertyInspector: React.FC<PropertyInspectorProps> = ({
         </div>
       </div>
 
-      {/* Transform / Position Section */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          <span style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-dim)', textTransform: 'uppercase', display: 'flex', alignItems: 'center', gap: '5px' }}>
-            <Move size={12} /> Canvas Position & Size (%)
-          </span>
-          <button
-            type="button"
-            className="timeline-tool-btn"
-            style={{ 
-              padding: '2px 6px', 
-              fontSize: '10px', 
-              gap: '4px', 
-              color: lockAspectRatio ? 'var(--accent)' : 'var(--text-muted)',
-              background: lockAspectRatio ? 'rgba(56, 189, 248, 0.1)' : 'transparent',
-              border: '1px solid',
-              borderColor: lockAspectRatio ? 'rgba(56, 189, 248, 0.3)' : 'transparent',
-              borderRadius: '4px'
-            }}
-            onClick={() => setLockAspectRatio(!lockAspectRatio)}
-            title={lockAspectRatio ? 'Aspect Ratio Locked (proportional scaling)' : 'Aspect Ratio Unlocked (free scaling)'}
-          >
-            {lockAspectRatio ? <Link2 size={11} /> : <Unlink size={11} />}
-            <span>{lockAspectRatio ? 'Locked' : 'Unlock'}</span>
-          </button>
-        </div>
+      {/* Fluent 3-Tab Segmented Switcher */}
+      <div className="fluent-segmented" role="tablist" aria-label="Inspector Tabs">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'style'}
+          className={`fluent-segmented-btn ${activeTab === 'style' ? 'active' : ''}`}
+          onClick={() => setActiveTab('style')}
+        >
+          Style
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'motion'}
+          className={`fluent-segmented-btn ${activeTab === 'motion' ? 'active' : ''}`}
+          onClick={() => setActiveTab('motion')}
+        >
+          Motion
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'timing'}
+          className={`fluent-segmented-btn ${activeTab === 'timing' ? 'active' : ''}`}
+          onClick={() => setActiveTab('timing')}
+        >
+          Timing
+        </button>
+      </div>
 
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
-          <div>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '2px' }}>
-              <label style={{ fontSize: '10px', color: 'var(--text-muted)' }}>X Position</label>
-              {renderKeyframeButtons('x', anim.x)}
-            </div>
-            <input 
-              type="number" 
-              className="editor-select"
-              style={{ width: '100%' }}
-              value={Math.round(anim.x)} 
-              onChange={(e) => handleNumericPropertyChange('x', Number(e.target.value))}
-            />
-          </div>
-          <div>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '2px' }}>
-              <label style={{ fontSize: '10px', color: 'var(--text-muted)' }}>Y Position</label>
-              {renderKeyframeButtons('y', anim.y)}
-            </div>
-            <input 
-              type="number" 
-              className="editor-select"
-              style={{ width: '100%' }}
-              value={Math.round(anim.y)} 
-              onChange={(e) => handleNumericPropertyChange('y', Number(e.target.value))}
-            />
-          </div>
-          <div>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '2px' }}>
-              <label style={{ fontSize: '10px', color: 'var(--text-muted)' }}>Width</label>
-              {renderKeyframeButtons('width', anim.width)}
-            </div>
-            <input 
-              type="number" 
-              className="editor-select"
-              style={{ width: '100%' }}
-              value={Math.round(anim.width)} 
-              onChange={(e) => handleWidthChange(Number(e.target.value))}
-            />
-          </div>
-          <div>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '2px' }}>
-              <label style={{ fontSize: '10px', color: 'var(--text-muted)' }}>Height</label>
-              {renderKeyframeButtons('height', anim.height)}
-            </div>
-            <input 
-              type="number" 
-              className="editor-select"
-              style={{ width: '100%' }}
-              value={Math.round(anim.height)} 
-              onChange={(e) => handleHeightChange(Number(e.target.value))}
-            />
-          </div>
-        </div>
-
-        {/* Center Rotation Control */}
-        <div>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '4px' }}>
-            <span style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: '4px' }}>
-              <RotateCw size={11} /> Rotation
-            </span>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <span style={{ fontSize: '11px', color: '#fff', fontFamily: 'JetBrains Mono, monospace' }}>
-                {Math.round(anim.rotation)}°
+      {/* STYLE TAB: Transform & Appearance */}
+      {activeTab === 'style' && (
+        <>
+          <div className="fluent-card">
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <span style={{ fontSize: '10px', fontWeight: 600, color: 'var(--text-dim)', textTransform: 'uppercase', display: 'flex', alignItems: 'center', gap: '5px' }}>
+                <Move size={12} /> Position & Size (%)
               </span>
-              {anim.rotation !== 0 && (
-                <button
-                  type="button"
-                  className="timeline-tool-btn"
-                  style={{ padding: '1px', width: '16px', height: '16px' }}
-                  title="Reset rotation to 0°"
-                  onClick={() => handleNumericPropertyChange('rotation', 0)}
-                >
-                  <RotateCcw size={10} />
-                </button>
-              )}
-              {renderKeyframeButtons('rotation', anim.rotation)}
-            </div>
-          </div>
-          <input 
-            type="range" 
-            min="-180" 
-            max="180" 
-            step="1"
-            style={{ width: '100%', accentColor: 'var(--accent)' }}
-            value={Math.round(anim.rotation)} 
-            onChange={(e) => handleNumericPropertyChange('rotation', Number(e.target.value))}
-          />
-        </div>
-      </div>
-
-      {/* Layer Hierarchy & Opacity */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-        <span style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-dim)', textTransform: 'uppercase', display: 'flex', alignItems: 'center', gap: '5px' }}>
-          <Layers size={12} /> Appearance & Depth
-        </span>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-          <div>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '4px' }}>
-              <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>Opacity</span>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                <span style={{ fontSize: '11px', color: '#fff' }}>{Math.round(anim.opacity * 100)}%</span>
-                {renderKeyframeButtons('opacity', anim.opacity)}
-              </div>
-            </div>
-            <input 
-              type="range" 
-              min="0" 
-              max="1" 
-              step="0.05"
-              style={{ width: '100%', accentColor: 'var(--accent)' }}
-              value={anim.opacity} 
-              onChange={(e) => handleNumericPropertyChange('opacity', Number(e.target.value))}
-            />
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>Z-Index Order</span>
-            <input 
-              type="number" 
-              className="editor-select"
-              style={{ width: '70px' }}
-              value={selectedElement.zIndex}
-              onChange={(e) => onUpdateElement(selectedElement.id, { zIndex: Number(e.target.value) })}
-            />
-          </div>
-        </div>
-      </div>
-
-      {/* Entrance & Exit Animations (fade, slides, zoom, pop) */}
-      {selectedElement.type !== 'audio' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-          <span style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-dim)', textTransform: 'uppercase', display: 'flex', alignItems: 'center', gap: '5px' }}>
-            <Sparkles size={12} /> Entrance & Exit
-          </span>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 64px', gap: '8px', alignItems: 'end' }}>
-            <div>
-              <label style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block', marginBottom: '2px' }}>Entrance</label>
-              <select
-                className="editor-select"
-                style={{ width: '100%' }}
-                value={(selectedElement as any).entranceAnimation || 'none'}
-                onChange={(e) => onUpdateElement(selectedElement.id, { entranceAnimation: e.target.value as any } as any)}
-              >
-                <option value="none">None</option>
-                <option value="fade">Fade In</option>
-                <option value="slide-left">Slide In (from Right)</option>
-                <option value="slide-right">Slide In (from Left)</option>
-                <option value="slide-up">Slide In (from Below)</option>
-                <option value="slide-down">Slide In (from Above)</option>
-                <option value="zoom-in">Zoom In</option>
-                <option value="pop-in">Pop In (Overshoot)</option>
-              </select>
-            </div>
-            <div>
-              <label style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block', marginBottom: '2px' }}>Secs</label>
-              <input
-                type="number"
-                className="editor-select"
-                style={{ width: '100%' }}
-                min="0"
-                max="10"
-                step="0.1"
-                value={(selectedElement as any).entranceDuration ?? 0.5}
-                onChange={(e) => onUpdateElement(selectedElement.id, { entranceDuration: Math.max(0, Number(e.target.value) || 0) } as any)}
-              />
-            </div>
-          </div>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 64px', gap: '8px', alignItems: 'end' }}>
-            <div>
-              <label style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block', marginBottom: '2px' }}>Exit</label>
-              <select
-                className="editor-select"
-                style={{ width: '100%' }}
-                value={(selectedElement as any).exitAnimation || 'none'}
-                onChange={(e) => onUpdateElement(selectedElement.id, { exitAnimation: e.target.value as any } as any)}
-              >
-                <option value="none">None</option>
-                <option value="fade">Fade Out</option>
-                <option value="slide-left">Slide Out (to Left)</option>
-                <option value="slide-right">Slide Out (to Right)</option>
-                <option value="slide-up">Slide Out (Up)</option>
-                <option value="slide-down">Slide Out (Down)</option>
-                <option value="zoom-in">Zoom Out</option>
-                <option value="pop-in">Pop Out</option>
-              </select>
-            </div>
-            <div>
-              <label style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block', marginBottom: '2px' }}>Secs</label>
-              <input
-                type="number"
-                className="editor-select"
-                style={{ width: '100%' }}
-                min="0"
-                max="10"
-                step="0.1"
-                value={(selectedElement as any).exitDuration ?? 0.5}
-                onChange={(e) => onUpdateElement(selectedElement.id, { exitDuration: Math.max(0, Number(e.target.value) || 0) } as any)}
-              />
-            </div>
-          </div>
-          <div style={{ display: 'flex', gap: '4px' }}>
-            <button
-              type="button"
-              className="editor-btn"
-              style={{ flex: 1, fontSize: '10px', padding: '3px 4px', justifyContent: 'center' }}
-              title="Fade in 0.5s + fade out 0.5s"
-              onClick={() => onUpdateElement(selectedElement.id, { entranceAnimation: 'fade', entranceDuration: 0.5, exitAnimation: 'fade', exitDuration: 0.5 } as any)}
-            >
-              Fade In/Out
-            </button>
-            <button
-              type="button"
-              className="editor-btn"
-              style={{ flex: 1, fontSize: '10px', padding: '3px 4px', justifyContent: 'center' }}
-              title="Pop entrance + fade exit"
-              onClick={() => onUpdateElement(selectedElement.id, { entranceAnimation: 'pop-in', entranceDuration: 0.4, exitAnimation: 'fade', exitDuration: 0.4 } as any)}
-            >
-              Pop + Fade
-            </button>
-            <button
-              type="button"
-              className="editor-btn"
-              style={{ flex: 1, fontSize: '10px', padding: '3px 4px', justifyContent: 'center' }}
-              title="Remove entrance and exit animations"
-              onClick={() => onUpdateElement(selectedElement.id, { entranceAnimation: 'none', exitAnimation: 'none' } as any)}
-            >
-              Clear
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Keyframe Animation Overview Panel */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', borderTop: '1px solid var(--border-color)', paddingTop: '12px' }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          <span style={{ fontSize: '11px', fontWeight: 600, color: '#f59e0b', textTransform: 'uppercase', display: 'flex', alignItems: 'center', gap: '5px' }}>
-            <Diamond size={12} fill="#f59e0b" /> Keyframe Animation
-          </span>
-          <span style={{ fontSize: '10px', color: 'var(--text-muted)' }}>
-            {(selectedElement.keyframes || []).length} keyframes
-          </span>
-        </div>
-
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-          <div style={{ display: 'flex', gap: '6px' }}>
-            <button
-              type="button"
-              className="editor-btn primary"
-              style={{ flex: 1, padding: '5px 8px', fontSize: '11px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px' }}
-              title="Add keyframes for position, size, rotation and opacity at current playhead"
-              onClick={() => {
-                onInteractionStart?.();
-                let updated = addOrUpdateKeyframe(selectedElement, 'x', relTime, anim.x, selectedEasing);
-                updated = addOrUpdateKeyframe(updated, 'y', relTime, anim.y, selectedEasing);
-                updated = addOrUpdateKeyframe(updated, 'width', relTime, anim.width, selectedEasing);
-                updated = addOrUpdateKeyframe(updated, 'height', relTime, anim.height, selectedEasing);
-                updated = addOrUpdateKeyframe(updated, 'rotation', relTime, anim.rotation, selectedEasing);
-                updated = addOrUpdateKeyframe(updated, 'opacity', relTime, anim.opacity, selectedEasing);
-                onUpdateElement(selectedElement.id, { keyframes: updated.keyframes });
-              }}
-            >
-              <Diamond size={11} fill="currentColor" />
-              <span>+ Keyframe (All)</span>
-            </button>
-
-            {selectedElement.keyframes && selectedElement.keyframes.length > 0 && (
               <button
                 type="button"
-                className="editor-btn"
-                style={{ padding: '5px 8px', fontSize: '11px', color: 'var(--danger)', borderColor: 'rgba(239, 68, 68, 0.3)' }}
-                title="Clear all keyframes on this element"
+                className="timeline-tool-btn"
+                style={{
+                  padding: '2px 6px',
+                  width: 'auto',
+                  height: '20px',
+                  fontSize: '10px',
+                  gap: '4px',
+                  color: lockAspectRatio ? 'var(--accent-cyan)' : 'var(--text-muted)',
+                  background: lockAspectRatio ? 'rgba(96, 205, 255, 0.12)' : 'transparent',
+                  border: '1px solid',
+                  borderColor: lockAspectRatio ? 'rgba(96, 205, 255, 0.35)' : 'transparent',
+                  borderRadius: '4px',
+                }}
+                onClick={() => setLockAspectRatio(!lockAspectRatio)}
+                title={lockAspectRatio ? 'Aspect Ratio Locked (proportional scaling)' : 'Aspect Ratio Unlocked (free scaling)'}
+              >
+                {lockAspectRatio ? <Link2 size={11} /> : <Unlink size={11} />}
+                <span>{lockAspectRatio ? 'Locked' : 'Unlock'}</span>
+              </button>
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '2px' }}>
+                  <label style={{ fontSize: '10px', color: 'var(--text-muted)' }}>X Position</label>
+                  {renderKeyframeButtons('x', anim.x)}
+                </div>
+                <input
+                  type="number"
+                  className="editor-select"
+                  style={{ width: '100%' }}
+                  value={Math.round(anim.x)}
+                  onChange={(e) => handleNumericPropertyChange('x', Number(e.target.value))}
+                />
+              </div>
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '2px' }}>
+                  <label style={{ fontSize: '10px', color: 'var(--text-muted)' }}>Y Position</label>
+                  {renderKeyframeButtons('y', anim.y)}
+                </div>
+                <input
+                  type="number"
+                  className="editor-select"
+                  style={{ width: '100%' }}
+                  value={Math.round(anim.y)}
+                  onChange={(e) => handleNumericPropertyChange('y', Number(e.target.value))}
+                />
+              </div>
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '2px' }}>
+                  <label style={{ fontSize: '10px', color: 'var(--text-muted)' }}>Width</label>
+                  {renderKeyframeButtons('width', anim.width)}
+                </div>
+                <input
+                  type="number"
+                  className="editor-select"
+                  style={{ width: '100%' }}
+                  value={Math.round(anim.width)}
+                  onChange={(e) => handleWidthChange(Number(e.target.value))}
+                />
+              </div>
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '2px' }}>
+                  <label style={{ fontSize: '10px', color: 'var(--text-muted)' }}>Height</label>
+                  {renderKeyframeButtons('height', anim.height)}
+                </div>
+                <input
+                  type="number"
+                  className="editor-select"
+                  style={{ width: '100%' }}
+                  value={Math.round(anim.height)}
+                  onChange={(e) => handleHeightChange(Number(e.target.value))}
+                />
+              </div>
+            </div>
+
+            <div>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '4px' }}>
+                <span style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                  <RotateCw size={11} /> Rotation
+                </span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                  <span style={{ fontSize: '11px', color: '#fff', fontFamily: 'JetBrains Mono, monospace' }}>
+                    {Math.round(anim.rotation)}°
+                  </span>
+                  {anim.rotation !== 0 && (
+                    <button
+                      type="button"
+                      className="timeline-tool-btn"
+                      style={{ padding: '1px', width: '16px', height: '16px' }}
+                      title="Reset rotation to 0°"
+                      onClick={() => handleNumericPropertyChange('rotation', 0)}
+                    >
+                      <RotateCcw size={10} />
+                    </button>
+                  )}
+                  {renderKeyframeButtons('rotation', anim.rotation)}
+                </div>
+              </div>
+              <input
+                type="range"
+                min="-180"
+                max="180"
+                step="1"
+                style={{ width: '100%', accentColor: '#60cdff' }}
+                value={Math.round(anim.rotation)}
+                onChange={(e) => handleNumericPropertyChange('rotation', Number(e.target.value))}
+              />
+            </div>
+          </div>
+
+          <div className="fluent-card">
+            <span style={{ fontSize: '10px', fontWeight: 600, color: 'var(--text-dim)', textTransform: 'uppercase', display: 'flex', alignItems: 'center', gap: '5px' }}>
+              <Layers size={12} /> Appearance & Depth
+            </span>
+            <div>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '4px' }}>
+                <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>Opacity</span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                  <span style={{ fontSize: '11px', color: '#fff' }}>{Math.round(anim.opacity * 100)}%</span>
+                  {renderKeyframeButtons('opacity', anim.opacity)}
+                </div>
+              </div>
+              <input
+                type="range"
+                min="0"
+                max="1"
+                step="0.05"
+                style={{ width: '100%', accentColor: '#60cdff' }}
+                value={anim.opacity}
+                onChange={(e) => handleNumericPropertyChange('opacity', Number(e.target.value))}
+              />
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>Z-Index Order</span>
+              <input
+                type="number"
+                className="editor-select"
+                style={{ width: '70px' }}
+                value={selectedElement.zIndex}
+                onChange={(e) => onUpdateElement(selectedElement.id, { zIndex: Number(e.target.value) })}
+              />
+            </div>
+          </div>
+        </>
+      )}
+
+      {/* MOTION TAB: Entrance/Exit & Keyframe Animation */}
+      {activeTab === 'motion' && (
+        <>
+          {selectedElement.type !== 'audio' && (
+            <div className="fluent-card">
+              <span style={{ fontSize: '10px', fontWeight: 600, color: 'var(--text-dim)', textTransform: 'uppercase', display: 'flex', alignItems: 'center', gap: '5px' }}>
+                <Sparkles size={12} color="#60cdff" /> Entrance & Exit
+              </span>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 62px', gap: '8px', alignItems: 'end' }}>
+                <div>
+                  <label style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block', marginBottom: '2px' }}>Entrance</label>
+                  <select
+                    className="editor-select"
+                    style={{ width: '100%' }}
+                    value={(selectedElement as any).entranceAnimation || 'none'}
+                    onChange={(e) => onUpdateElement(selectedElement.id, { entranceAnimation: e.target.value as any } as any)}
+                  >
+                    <option value="none">None</option>
+                    <option value="fade">Fade In</option>
+                    <option value="slide-left">Slide In (from Right)</option>
+                    <option value="slide-right">Slide In (from Left)</option>
+                    <option value="slide-up">Slide In (from Below)</option>
+                    <option value="slide-down">Slide In (from Above)</option>
+                    <option value="zoom-in">Zoom In</option>
+                    <option value="pop-in">Pop In (Overshoot)</option>
+                  </select>
+                </div>
+                <div>
+                  <label style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block', marginBottom: '2px' }}>Secs</label>
+                  <input
+                    type="number"
+                    className="editor-select"
+                    style={{ width: '100%' }}
+                    min="0"
+                    max="10"
+                    step="0.1"
+                    value={(selectedElement as any).entranceDuration ?? 0.5}
+                    onChange={(e) => onUpdateElement(selectedElement.id, { entranceDuration: Math.max(0, Number(e.target.value) || 0) } as any)}
+                  />
+                </div>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 62px', gap: '8px', alignItems: 'end' }}>
+                <div>
+                  <label style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block', marginBottom: '2px' }}>Exit</label>
+                  <select
+                    className="editor-select"
+                    style={{ width: '100%' }}
+                    value={(selectedElement as any).exitAnimation || 'none'}
+                    onChange={(e) => onUpdateElement(selectedElement.id, { exitAnimation: e.target.value as any } as any)}
+                  >
+                    <option value="none">None</option>
+                    <option value="fade">Fade Out</option>
+                    <option value="slide-left">Slide Out (to Left)</option>
+                    <option value="slide-right">Slide Out (to Right)</option>
+                    <option value="slide-up">Slide Out (Up)</option>
+                    <option value="slide-down">Slide Out (Down)</option>
+                    <option value="zoom-in">Zoom Out</option>
+                    <option value="pop-in">Pop Out</option>
+                  </select>
+                </div>
+                <div>
+                  <label style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block', marginBottom: '2px' }}>Secs</label>
+                  <input
+                    type="number"
+                    className="editor-select"
+                    style={{ width: '100%' }}
+                    min="0"
+                    max="10"
+                    step="0.1"
+                    value={(selectedElement as any).exitDuration ?? 0.5}
+                    onChange={(e) => onUpdateElement(selectedElement.id, { exitDuration: Math.max(0, Number(e.target.value) || 0) } as any)}
+                  />
+                </div>
+              </div>
+              <div style={{ display: 'flex', gap: '4px' }}>
+                <button
+                  type="button"
+                  className="editor-btn"
+                  style={{ flex: 1, fontSize: '10px', padding: '4px', justifyContent: 'center' }}
+                  onClick={() => onUpdateElement(selectedElement.id, { entranceAnimation: 'fade', entranceDuration: 0.5, exitAnimation: 'fade', exitDuration: 0.5 } as any)}
+                >
+                  Fade In/Out
+                </button>
+                <button
+                  type="button"
+                  className="editor-btn"
+                  style={{ flex: 1, fontSize: '10px', padding: '4px', justifyContent: 'center' }}
+                  onClick={() => onUpdateElement(selectedElement.id, { entranceAnimation: 'pop-in', entranceDuration: 0.4, exitAnimation: 'fade', exitDuration: 0.4 } as any)}
+                >
+                  Pop + Fade
+                </button>
+                <button
+                  type="button"
+                  className="editor-btn"
+                  style={{ flex: 1, fontSize: '10px', padding: '4px', justifyContent: 'center' }}
+                  onClick={() => onUpdateElement(selectedElement.id, { entranceAnimation: 'none', exitAnimation: 'none' } as any)}
+                >
+                  Clear
+                </button>
+              </div>
+            </div>
+          )}
+
+          <div className="fluent-card">
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <span style={{ fontSize: '10px', fontWeight: 600, color: '#fbbf24', textTransform: 'uppercase', display: 'flex', alignItems: 'center', gap: '5px' }}>
+                <Diamond size={12} fill="#f59e0b" /> Keyframe Animation
+              </span>
+              <span style={{ fontSize: '10px', color: 'var(--text-muted)' }}>
+                {(selectedElement.keyframes || []).length} kf
+              </span>
+            </div>
+
+            <div style={{ display: 'flex', gap: '6px' }}>
+              <button
+                type="button"
+                className="editor-btn primary"
+                style={{ flex: 1, padding: '5px 8px', fontSize: '11px', justifyContent: 'center' }}
+                title="Add keyframes for position, size, rotation and opacity at current playhead"
                 onClick={() => {
-                  if (window.confirm('Clear all keyframes on this element?')) {
-                    onInteractionStart?.();
-                    const updated = clearAllKeyframes(selectedElement);
-                    onUpdateElement(selectedElement.id, { keyframes: updated.keyframes });
+                  onInteractionStart?.();
+                  let updated = addOrUpdateKeyframe(selectedElement, 'x', relTime, anim.x, selectedEasing);
+                  updated = addOrUpdateKeyframe(updated, 'y', relTime, anim.y, selectedEasing);
+                  updated = addOrUpdateKeyframe(updated, 'width', relTime, anim.width, selectedEasing);
+                  updated = addOrUpdateKeyframe(updated, 'height', relTime, anim.height, selectedEasing);
+                  updated = addOrUpdateKeyframe(updated, 'rotation', relTime, anim.rotation, selectedEasing);
+                  updated = addOrUpdateKeyframe(updated, 'opacity', relTime, anim.opacity, selectedEasing);
+                  onUpdateElement(selectedElement.id, { keyframes: updated.keyframes });
+                }}
+              >
+                <Diamond size={11} fill="currentColor" />
+                <span>+ Keyframe (All)</span>
+              </button>
+
+              {selectedElement.keyframes && selectedElement.keyframes.length > 0 && (
+                <button
+                  type="button"
+                  className="editor-btn"
+                  style={{ padding: '5px 8px', fontSize: '11px', color: 'var(--danger)', borderColor: 'rgba(239, 68, 68, 0.3)' }}
+                  onClick={() => {
+                    if (window.confirm('Clear all keyframes on this element?')) {
+                      onInteractionStart?.();
+                      const updated = clearAllKeyframes(selectedElement);
+                      onUpdateElement(selectedElement.id, { keyframes: updated.keyframes });
+                    }
+                  }}
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <label style={{ fontSize: '10px', color: 'var(--text-muted)' }}>Interpolation Curve</label>
+              <select
+                className="editor-select"
+                style={{ width: '132px', fontSize: '11px' }}
+                value={selectedEasing}
+                onChange={(e) => {
+                  const newEasing = e.target.value as KeyframeEasing;
+                  setSelectedEasing(newEasing);
+                  if (selectedElement.keyframes && selectedElement.keyframes.length > 0) {
+                    const updated = selectedElement.keyframes.map((k) =>
+                      Math.abs(k.time - relTime) <= 0.05 ? { ...k, easing: newEasing } : k
+                    );
+                    onUpdateElement(selectedElement.id, { keyframes: updated });
                   }
                 }}
               >
-                Clear All
-              </button>
-            )}
-          </div>
+                <option value="linear">Linear</option>
+                <option value="ease-in">Ease In</option>
+                <option value="ease-out">Ease Out</option>
+                <option value="ease-in-out">Ease In / Out</option>
+              </select>
+            </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <label style={{ fontSize: '10px', color: 'var(--text-muted)' }}>Interpolation Curve</label>
-            <select
-              className="editor-select"
-              style={{ width: '140px', fontSize: '11px' }}
-              value={selectedEasing}
-              onChange={(e) => {
-                const newEasing = e.target.value as KeyframeEasing;
-                setSelectedEasing(newEasing);
-                if (selectedElement.keyframes && selectedElement.keyframes.length > 0) {
-                  const updated = selectedElement.keyframes.map((k) =>
-                    Math.abs(k.time - relTime) <= 0.05 ? { ...k, easing: newEasing } : k
-                  );
-                  onUpdateElement(selectedElement.id, { keyframes: updated });
-                }
-              }}
-            >
-              <option value="linear">Linear (Standard)</option>
-              <option value="ease-in">Ease In (Slow Start)</option>
-              <option value="ease-out">Ease Out (Gentle Landing)</option>
-              <option value="ease-in-out">Ease In / Out (Smooth)</option>
-            </select>
-          </div>
-
-          {/* Keyframe Markers List on Element */}
-          {selectedElement.keyframes && selectedElement.keyframes.length > 0 && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', marginTop: '2px', maxHeight: '90px', overflowY: 'auto' }}>
-              {Array.from(
-                selectedElement.keyframes.reduce((acc, kf) => {
-                  const rounded = Math.round(kf.time * 100) / 100;
-                  if (!acc.has(rounded)) acc.set(rounded, []);
-                  acc.get(rounded)!.push(kf);
-                  return acc;
-                }, new Map<number, Keyframe[]>()).entries()
-              ).map(([time, kfs]) => {
-                const isCurrent = Math.abs(relTime - time) <= 0.05;
-                return (
-                  <div
-                    key={time}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      background: isCurrent ? 'rgba(56, 189, 248, 0.15)' : 'var(--bg-surface)',
-                      border: isCurrent ? '1px solid rgba(56, 189, 248, 0.4)' : '1px solid var(--border-color)',
-                      borderRadius: '4px',
-                      padding: '3px 6px',
-                      fontSize: '11px',
-                    }}
-                  >
-                    <button
-                      type="button"
-                      style={{ background: 'none', border: 'none', color: isCurrent ? '#38bdf8' : 'var(--text-main)', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px', padding: 0 }}
-                      onClick={() => onSeek?.(Number((selectedElement.startTime + time).toFixed(3)))}
-                      title="Jump playhead to this keyframe"
-                    >
-                      <Diamond size={9} fill={isCurrent ? '#38bdf8' : '#f59e0b'} color={isCurrent ? '#38bdf8' : '#f59e0b'} />
-                      <span>{time.toFixed(2)}s</span>
-                      <span style={{ fontSize: '9px', color: 'var(--text-dim)', marginLeft: '4px' }}>
-                        ({kfs.map((k) => k.property).join(', ')})
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      style={{ background: 'none', border: 'none', color: 'var(--danger)', cursor: 'pointer', padding: '2px', opacity: 0.7 }}
-                      title="Delete keyframes at this timestamp"
-                      onClick={() => {
-                        onInteractionStart?.();
-                        const updatedKeyframes = selectedElement.keyframes?.filter((k) => Math.abs(k.time - time) > 0.02) || [];
-                        onUpdateElement(selectedElement.id, { keyframes: updatedKeyframes });
+            {selectedElement.keyframes && selectedElement.keyframes.length > 0 && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', maxHeight: '140px', overflowY: 'auto' }}>
+                {Array.from(
+                  selectedElement.keyframes.reduce((acc, kf) => {
+                    const rounded = Math.round(kf.time * 100) / 100;
+                    if (!acc.has(rounded)) acc.set(rounded, []);
+                    acc.get(rounded)!.push(kf);
+                    return acc;
+                  }, new Map<number, Keyframe[]>()).entries()
+                ).map(([time, kfs]) => {
+                  const isCurrent = Math.abs(relTime - time) <= 0.05;
+                  return (
+                    <div
+                      key={time}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        background: isCurrent ? 'rgba(96, 205, 255, 0.14)' : 'var(--bg-input)',
+                        border: isCurrent ? '1px solid rgba(96, 205, 255, 0.45)' : '1px solid var(--border-color)',
+                        borderRadius: '5px',
+                        padding: '4px 6px',
+                        fontSize: '11px',
                       }}
                     >
-                      <Trash2 size={11} />
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      </div>
+                      <button
+                        type="button"
+                        style={{ background: 'none', border: 'none', color: isCurrent ? '#60cdff' : 'var(--text-main)', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px', padding: 0 }}
+                        onClick={() => onSeek?.(Number((selectedElement.startTime + time).toFixed(3)))}
+                        title="Jump playhead to this keyframe"
+                      >
+                        <Diamond size={9} fill={isCurrent ? '#60cdff' : '#f59e0b'} color={isCurrent ? '#60cdff' : '#f59e0b'} />
+                        <span>{time.toFixed(2)}s</span>
+                        <span style={{ fontSize: '9px', color: 'var(--text-dim)', marginLeft: '2px' }}>
+                          ({kfs.map((k) => k.property).join(', ')})
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        style={{ background: 'none', border: 'none', color: 'var(--danger)', cursor: 'pointer', padding: '2px', opacity: 0.75 }}
+                        title="Delete keyframes at this timestamp"
+                        onClick={() => {
+                          onInteractionStart?.();
+                          const updatedKeyframes = selectedElement.keyframes?.filter((k) => Math.abs(k.time - time) > 0.02) || [];
+                          onUpdateElement(selectedElement.id, { keyframes: updatedKeyframes });
+                        }}
+                      >
+                        <Trash2 size={11} />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
 
-      {/* Timing Section */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-        <span style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-dim)', textTransform: 'uppercase', display: 'flex', alignItems: 'center', gap: '5px' }}>
-          <Clock size={12} /> Video Timing
-        </span>
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
-          <div>
-            <label style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block', marginBottom: '2px' }}>Start Time (s)</label>
-            <input 
-              type="number" 
-              className="editor-select"
-              style={{ width: '100%' }}
-              step="0.5"
-              value={selectedElement.startTime} 
-              onChange={(e) => onUpdateElement(selectedElement.id, { startTime: Math.max(0, Number(e.target.value)) })}
-            />
+            {isAssistant && (
+              <div style={{ fontSize: '10px', color: 'var(--text-muted)', background: 'rgba(96,205,255,0.08)', border: '1px solid rgba(96,205,255,0.2)', borderRadius: '6px', padding: '6px 8px' }}>
+                Assistant dialogue & pose keyframes are edited in the <strong style={{ color: '#60cdff' }}>Style</strong> tab.
+              </div>
+            )}
           </div>
-          <div>
-            <label style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block', marginBottom: '2px' }}>Duration (s)</label>
-            <input 
-              type="number" 
-              className="editor-select"
-              style={{ width: '100%' }}
-              step="0.5"
-              value={selectedElement.duration} 
-              onChange={(e) => onUpdateElement(selectedElement.id, { duration: Math.max(0.5, Number(e.target.value)) })}
-            />
+        </>
+      )}
+
+      {/* TIMING TAB: Clip Duration & Quick Actions */}
+      {activeTab === 'timing' && (
+        <>
+          <div className="fluent-card">
+            <span style={{ fontSize: '10px', fontWeight: 600, color: 'var(--text-dim)', textTransform: 'uppercase', display: 'flex', alignItems: 'center', gap: '5px' }}>
+              <Clock size={12} color="#60cdff" /> Video Timing
+            </span>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+              <div>
+                <label style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block', marginBottom: '2px' }}>Start Time (s)</label>
+                <input
+                  type="number"
+                  className="editor-select"
+                  style={{ width: '100%' }}
+                  step="0.5"
+                  value={selectedElement.startTime}
+                  onChange={(e) => onUpdateElement(selectedElement.id, { startTime: Math.max(0, Number(e.target.value)) })}
+                />
+              </div>
+              <div>
+                <label style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block', marginBottom: '2px' }}>Duration (s)</label>
+                <input
+                  type="number"
+                  className="editor-select"
+                  style={{ width: '100%' }}
+                  step="0.5"
+                  value={selectedElement.duration}
+                  onChange={(e) => onUpdateElement(selectedElement.id, { duration: Math.max(0.5, Number(e.target.value)) })}
+                />
+              </div>
+            </div>
+            <div style={{ fontSize: '10px', color: 'var(--text-dim)', fontFamily: 'JetBrains Mono, monospace' }}>
+              Ends at {(selectedElement.startTime + selectedElement.duration).toFixed(2)}s / {projectDuration.toFixed(2)}s
+            </div>
           </div>
-        </div>
-      </div>
+
+          <div className="fluent-card">
+            <span style={{ fontSize: '10px', fontWeight: 600, color: 'var(--text-dim)', textTransform: 'uppercase' }}>
+              Quick Actions
+            </span>
+            <button
+              type="button"
+              className="editor-btn"
+              style={{ width: '100%', justifyContent: 'center', fontSize: '11px' }}
+              onClick={() => {
+                onInteractionStart?.();
+                onUpdateElement(selectedElement.id, { startTime: 0, duration: Math.max(0.5, projectDuration) });
+              }}
+            >
+              Fit Full Duration ({projectDuration.toFixed(1)}s)
+            </button>
+            <button
+              type="button"
+              className="editor-btn"
+              style={{ width: '100%', justifyContent: 'center', fontSize: '11px' }}
+              onClick={() => {
+                onInteractionStart?.();
+                onUpdateElement(selectedElement.id, {
+                  x: Number(((100 - anim.width) / 2).toFixed(1)),
+                  y: Number(((100 - anim.height) / 2).toFixed(1)),
+                });
+              }}
+            >
+              Center on Canvas
+            </button>
+            <button
+              type="button"
+              className="editor-btn"
+              style={{ width: '100%', justifyContent: 'center', fontSize: '11px' }}
+              onClick={() => {
+                onInteractionStart?.();
+                onUpdateElement(selectedElement.id, { rotation: 0, opacity: 1 });
+              }}
+            >
+              Reset Rotation & Opacity
+            </button>
+          </div>
+        </>
+      )}
+
+      {/* Element-Specific Configuration (Style Tab) */}
+      {activeTab === 'style' && (
+        <>
 
       {/* 1. Wallpaper Configuration */}
       {isWallpaper && wallpaper && (
@@ -795,7 +900,7 @@ export const PropertyInspector: React.FC<PropertyInspectorProps> = ({
               <select
                 className="editor-select"
                 style={{ width: '100%' }}
-                value={wallpaper.imageSrc || '/assets/WindowsXp_Background.jpg'}
+                value={wallpaper.imageSrc || '/assets/retro/wallpapers/meadow_hills.jpg'}
                 onChange={(e) => onUpdateElement(selectedElement.id, { imageSrc: e.target.value } as any)}
               >
                 {XP_WALLPAPERS.map((wp) => (
@@ -818,7 +923,7 @@ export const PropertyInspector: React.FC<PropertyInspectorProps> = ({
                   value={wallpaper.imageSrc || ''}
                   onChange={(e) => onUpdateElement(selectedElement.id, { imageSrc: e.target.value } as any)}
                 >
-                  <option value="/assets/WindowsXp_Background.jpg">Default Windows XP Bliss Wallpaper</option>
+                  <option value="/assets/retro/wallpapers/meadow_hills.jpg">Sunny Meadow Hills (Default)</option>
                   {projectAssets.map((asset) => (
                     <option key={asset.id} value={asset.src}>
                       {extractFriendlyName(asset.name)}
@@ -915,12 +1020,11 @@ export const PropertyInspector: React.FC<PropertyInspectorProps> = ({
                   onChange={(e) => onUpdateElement(selectedElement.id, { contentImageSrc: e.target.value } as any)}
                 >
                   <option value="">-- Choose from Project Media --</option>
-                  <option value="/assets/xp/assistants/clippy/clippy.png">Clippy Assistant (Transparent)</option>
-                  <option value="/assets/Paint.jpg">MS Paint Canvas</option>
-                  <option value="/assets/CDPlayer.jpg">CD Player UI</option>
-                  <option value="/assets/Error.jpg">Critical Error Graphic</option>
-                  <option value="/assets/Notepad.jpg">Notepad Document</option>
-                  <option value="/assets/WindowsXp_Background.jpg">Bliss Landscape</option>
+                  <option value="/assets/retro/assistants/byte/byte_idle.png">Byte Buddy (Transparent)</option>
+                  <option value="/assets/retro/ui/sample_paint.png">Retro Paint Canvas</option>
+                  <option value="/assets/retro/ui/sample_player.png">Audio Visualizer</option>
+                  <option value="/assets/retro/wallpapers/meadow_hills.jpg">Sunny Meadow Hills</option>
+                  <option value="/assets/retro/wallpapers/cyber_crystal.jpg">Aero Crystal Waves</option>
                   {projectAssets.map((asset) => (
                     <option key={asset.id} value={asset.src}>
                       {extractFriendlyName(asset.name)}
@@ -1027,17 +1131,16 @@ export const PropertyInspector: React.FC<PropertyInspectorProps> = ({
                     onUpdateElement(selectedElement.id, {
                       imageSrc: src,
                       imageName: friendly,
-                      title: `${friendly} - Windows Picture and Fax Viewer`
+                      title: `${friendly} - Retro Picture Viewer`
                     } as any);
                   }}
                 >
                   <option value="">-- Choose from Project Media --</option>
-                  <option value="/assets/xp/assistants/clippy/clippy.png">Clippy.png (Office Assistant)</option>
-                  <option value="/assets/CDPlayer.jpg">CDPlayer.jpg</option>
-                  <option value="/assets/Paint.jpg">Paint.jpg</option>
-                  <option value="/assets/Error.jpg">Error.jpg</option>
-                  <option value="/assets/Notepad.jpg">Notepad.jpg</option>
-                  <option value="/assets/WindowsXp_Background.jpg">WindowsXp_Background.jpg</option>
+                  <option value="/assets/retro/assistants/byte/byte_idle.png">Byte Buddy</option>
+                  <option value="/assets/retro/ui/sample_player.png">Audio Visualizer</option>
+                  <option value="/assets/retro/ui/sample_paint.png">Retro Paint Canvas</option>
+                  <option value="/assets/retro/wallpapers/meadow_hills.jpg">Sunny Meadow Hills</option>
+                  <option value="/assets/retro/wallpapers/ocean_horizon.jpg">Azure Ocean Horizon</option>
                   {projectAssets.map((asset) => (
                     <option key={asset.id} value={asset.src}>
                       {extractFriendlyName(asset.name)}
@@ -2071,7 +2174,7 @@ export const PropertyInspector: React.FC<PropertyInspectorProps> = ({
                     rows={3}
                     style={{ resize: 'vertical', fontFamily: 'Tahoma, sans-serif', fontSize: '11px', lineHeight: 1.4 }}
                     value={currentDialogueText}
-                    placeholder="Enter what Clippy should say..."
+                    placeholder="Enter what Byte should say..."
                     onChange={(e) => handleUpdateText(e.target.value)}
                   />
                 </div>
@@ -2231,6 +2334,16 @@ export const PropertyInspector: React.FC<PropertyInspectorProps> = ({
         </div>
       );
     })()}
+
+      {/* RetroCut Extended & New Retro Element Inspectors */}
+      <RetroElementsInspector
+        selectedElement={selectedElement}
+        currentTime={playheadTime}
+        onUpdateElement={onUpdateElement}
+        onInteractionStart={onInteractionStart}
+      />
+        </>
+      )}
     </div>
   );
 };

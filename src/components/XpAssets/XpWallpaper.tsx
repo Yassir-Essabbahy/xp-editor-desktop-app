@@ -13,7 +13,7 @@ export const XpWallpaper: React.FC<XpWallpaperProps> = ({ element }) => {
     { id: 'icon-comp', label: 'My Computer', iconType: 'my-computer', x: 2, y: 3 },
     { id: 'icon-doc', label: 'My Documents', iconType: 'my-documents', x: 2, y: 15 },
     { id: 'icon-bin', label: 'Recycle Bin', iconType: 'recycle-bin', x: 2, y: 27 },
-    { id: 'icon-ie', label: 'Internet Explorer', iconType: 'internet', x: 2, y: 39 },
+    { id: 'icon-ie', label: 'Retro Browser', iconType: 'internet', x: 2, y: 39 },
   ];
 
   const renderIconGraphic = (type: string) => {
@@ -55,8 +55,8 @@ export const XpWallpaper: React.FC<XpWallpaperProps> = ({ element }) => {
     <div style={{ width: '100%', height: '100%', position: 'relative', overflow: 'hidden' }}>
       {/* Background Wallpaper */}
       <img
-        src={element.imageSrc || '/assets/WindowsXp_Background.jpg'}
-        alt="XP Wallpaper"
+        src={element.imageSrc || '/assets/retro/wallpapers/meadow_hills.jpg'}
+        alt="Retro Wallpaper"
         style={{
           width: '100%',
           height: '100%',

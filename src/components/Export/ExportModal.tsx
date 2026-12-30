@@ -1,41 +1,23 @@
-import React, { useState } from 'react';
-import { 
-  Download, 
-  X, 
-  Film, 
-  CheckCircle, 
-  AlertCircle,
-  Terminal,
-  Copy,
-  Check
-} from 'lucide-react';
-import { CanvasElement, CompositionSettings, VideoElement, AudioElement } from '../../types/editor';
+import React, { useState, useEffect, useRef } from 'react';
 import {
-  preloadCompositionAssets,
-  renderCompositionFrame,
-  getVideoElement,
-  getAudioElement,
-  routeMediaToMix,
-  getExportAudioVolume,
-  getExportVideoVolume,
-  stopAllPooledMedia,
-  pruneMediaPools,
-} from '../../utils/compositionRenderer';
-import { scheduleBuiltinSound } from '../../utils/xpSounds';
-
-// One AudioContext reused across exports: a <video>/<audio> element accepts a
-// single MediaElementSource for its lifetime, so the mix context must persist.
-let sharedExportCtx: AudioContext | null = null;
-function getSharedExportCtx(): AudioContext {
-  if (!sharedExportCtx) {
-    const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
-    sharedExportCtx = new AudioCtx();
-  }
-  if (sharedExportCtx.state === 'suspended') {
-    sharedExportCtx.resume().catch(() => {});
-  }
-  return sharedExportCtx;
-}
+  Download,
+  X,
+  Film,
+  CheckCircle,
+  AlertCircle,
+  Crown,
+  FolderOpen,
+  Sparkles,
+} from 'lucide-react';
+import { CanvasElement, CompositionSettings } from '../../types/editor';
+import {
+  exportComposition,
+  ExportFormat,
+  ExportQuality,
+  ExportResult,
+  saveExportedBlob,
+} from '../../utils/videoExporter';
+import { LicenseTier } from '../../utils/licensing';
 
 interface ExportModalProps {
   isOpen: boolean;
@@ -43,6 +25,8 @@ interface ExportModalProps {
   settings: CompositionSettings;
   elements: CanvasElement[];
   projectName: string;
+  licenseTier: LicenseTier;
+  onOpenUpgrade: () => void;
 }
 
 export const ExportModal: React.FC<ExportModalProps> = ({
@@ -51,257 +35,120 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   settings,
   elements,
   projectName,
+  licenseTier,
+  onOpenUpgrade,
 }) => {
   const [exporting, setExporting] = useState(false);
-  const [progress, setProgress] = useState(0); // 0 to 100
+  const [progress, setProgress] = useState(0);
   const [statusText, setStatusText] = useState('');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [downloadUrl, setDownloadUrl] = useState<string | null>(null);
-  const [copiedCmd, setCopiedCmd] = useState(false);
+  const [result, setResult] = useState<ExportResult | null>(null);
+  const [savedPath, setSavedPath] = useState<string | null>(null);
 
-  // Configurable export settings
-  const [filename, setFilename] = useState(projectName.replace(/[^a-zA-Z0-9_-]/g, '_') || 'xp_simulation');
+  const [filename, setFilename] = useState(
+    projectName.replace(/[^a-zA-Z0-9_-]/g, '_') || 'retrocut_video'
+  );
+  const [format, setFormat] = useState<ExportFormat>('mp4');
+  const [quality, setQuality] = useState<ExportQuality>('high');
   const [exportWidth, setExportWidth] = useState(settings.width);
   const [exportHeight, setExportHeight] = useState(settings.height);
   const [exportFps, setExportFps] = useState(settings.fps);
-  const cancelRef = React.useRef(false);
+  const cancelRef = useRef(false);
+
+  useEffect(() => {
+    if (isOpen) {
+      setExportWidth(settings.width);
+      setExportHeight(settings.height);
+      setExportFps(licenseTier === 'free' && settings.fps > 30 ? 30 : settings.fps);
+      setFilename(projectName.replace(/[^a-zA-Z0-9_-]/g, '_') || 'retrocut_video');
+      setResult(null);
+      setSavedPath(null);
+      setErrorMessage(null);
+      setProgress(0);
+    }
+  }, [isOpen, settings.width, settings.height, settings.fps, projectName, licenseTier]);
 
   if (!isOpen) return null;
 
+  const isPro = licenseTier === 'pro';
   const totalFrames = Math.round(settings.duration * exportFps);
-  const sanitizedName = filename.replace(/[^a-zA-Z0-9_-]/g, '_') || 'xp_simulation';
-  const ffmpegCmd = `ffmpeg -y -i ${sanitizedName}_raw.webm -c:v libx264 -pix_fmt yuv420p -preset fast -crf 20 -c:a aac ${sanitizedName}.mp4`;
+  const sanitizedName = filename.replace(/[^a-zA-Z0-9_-]/g, '_') || 'retrocut_video';
+
+  const handleResolutionChange = (value: string) => {
+    const [w, h] = value.split('x').map(Number);
+    if ((w >= 3840 || h >= 2160) && !isPro) {
+      onOpenUpgrade();
+      return;
+    }
+    setExportWidth(w);
+    setExportHeight(h);
+  };
+
+  const handleFpsChange = (fps: number) => {
+    if (fps >= 60 && !isPro) {
+      onOpenUpgrade();
+      return;
+    }
+    setExportFps(fps);
+  };
 
   const handleStartExport = async () => {
     cancelRef.current = false;
-    // Snapshot: teardown below must restore these even if props change mid-export.
-    const clipElements = elements;
-    const clipDuration = settings.duration;
+    setExporting(true);
+    setErrorMessage(null);
+    setResult(null);
+    setSavedPath(null);
+    setProgress(0);
+
     try {
-      setExporting(true);
-      setErrorMessage(null);
-      setProgress(0);
-      setStatusText('Preloading composition assets, video & audio...');
-      setDownloadUrl(null);
-
-      // 1. Preload images + video/audio clip media (bounded waits inside).
-      await preloadCompositionAssets(clipElements);
-      pruneMediaPools(new Set(clipElements.map((e) => e.id)));
-      stopAllPooledMedia();
-      if (cancelRef.current) throw new Error('Export cancelled.');
-
-      // 2. Setup canvas
-      const width = exportWidth;
-      const height = exportHeight;
-      const canvas = document.createElement('canvas');
-      canvas.width = width;
-      canvas.height = height;
-      const ctx = canvas.getContext('2d');
-
-      if (!ctx) {
-        throw new Error('Canvas 2D rendering context is not supported or could not be allocated.');
-      }
-
-      setStatusText('Preparing audio mix (video + audio tracks)...');
-
-      // 3. Shared mix context + per-export destination. Media elements stay
-      // routed ONLY into the mix (never to speakers) so the tab stays silent.
-      const audioCtx = getSharedExportCtx();
-      await audioCtx.resume().catch(() => {});
-      const mixDest = audioCtx.createMediaStreamDestination();
-
-      interface ClipSound {
-        el: VideoElement | AudioElement;
-        kind: 'video' | 'audio';
-        media: HTMLMediaElement | null;
-        gain: GainNode | null;
-        entered: boolean;
-      }
-      const clipSounds: ClipSound[] = [];
-      for (const el of clipElements) {
-        if (!el.visible) continue;
-        if (el.type === 'video') {
-          const v = el as VideoElement;
-          const media = getVideoElement(v);
-          if (media) {
-            try { media.pause(); media.currentTime = 0; } catch {}
-            media.loop = !!v.loop;
-            const gain = routeMediaToMix(media, audioCtx, mixDest);
-            clipSounds.push({ el: v, kind: 'video', media, gain, entered: false });
-          }
-        } else if (el.type === 'audio') {
-          const a = el as AudioElement;
-          if (a.audioSrc.startsWith('builtin:')) {
-            // One-shot synth scheduled at the clip offset with keyframed volume.
-            try {
-              const vol = getExportAudioVolume(a, a.startTime + 0.01);
-              scheduleBuiltinSound(audioCtx, mixDest, a.audioSrc, vol, a.startTime);
-            } catch (err) {
-              console.warn('Builtin SFX schedule failed:', err);
-            }
-          } else {
-            const media = getAudioElement(a);
-            if (media) {
-              try { media.pause(); media.currentTime = 0; } catch {}
-              media.loop = !!a.loop;
-              const gain = routeMediaToMix(media, audioCtx, mixDest);
-              clipSounds.push({ el: a, kind: 'audio', media, gain, entered: false });
-            }
-          }
-        }
-      }
-
-      setStatusText('Starting realtime capture (video + audio)...');
-
-      // 4. Combined stream: canvas video track + mixed audio tracks.
-      const canvasStream = canvas.captureStream(exportFps);
-      const videoTracks = canvasStream.getVideoTracks();
-      if (videoTracks.length === 0) {
-        throw new Error('Canvas stream produced no video track.');
-      }
-      const combined = new MediaStream([
-        ...videoTracks,
-        ...mixDest.stream.getAudioTracks(),
-      ]);
-      const pickMime = (): string => {
-        const cands = [
-          'video/webm;codecs=vp9,opus',
-          'video/webm;codecs=vp8,opus',
-          'video/webm;codecs=vp9',
-          'video/webm;codecs=vp8',
-          'video/webm',
-        ];
-        for (const c of cands) {
-          try {
-            if (MediaRecorder.isTypeSupported(c)) return c;
-          } catch {}
-        }
-        return '';
-      };
-      const mimeType = pickMime();
-      const recorder = new MediaRecorder(combined, {
-        ...(mimeType ? { mimeType } : {}),
-        videoBitsPerSecond: 16000000, // 16 Mbps high definition
-        audioBitsPerSecond: 128000,
+      const res = await exportComposition(elements, settings, {
+        format,
+        width: exportWidth,
+        height: exportHeight,
+        fps: exportFps,
+        quality,
+        showFreeBadge: !isPro,
+        onProgress: (pct, msg) => {
+          setProgress(pct);
+          setStatusText(msg);
+        },
+        isCancelled: () => cancelRef.current,
       });
 
-      const chunks: Blob[] = [];
-      recorder.ondataavailable = (e) => {
-        if (e.data && e.data.size > 0) {
-          chunks.push(e.data);
-        }
-      };
-      const stopped = new Promise<void>((resolve) => {
-        recorder.onstop = () => resolve();
-      });
-      recorder.start(250);
-
-      // 5. Realtime capture pass: drive canvas frames + clip playback + per-
-      // frame volume automation (keyframes × fades) for the whole duration.
-      // Keep the tab visible — background tabs throttle rAF and would gap.
-      const fps = exportFps;
-      const duration = clipDuration;
-      const t0 = performance.now();
-      let lastDrawnFrame = -1;
-
-      await new Promise<void>((resolve) => {
-        const tick = () => {
-          if (cancelRef.current) { resolve(); return; }
-          const elapsed = (performance.now() - t0) / 1000;
-          const time = Math.min(elapsed, duration);
-
-          for (const cs of clipSounds) {
-            const m = cs.media;
-            if (!m) continue;
-            const active =
-              time >= cs.el.startTime - 0.001 &&
-              time <= cs.el.startTime + cs.el.duration + 0.001;
-            try {
-              if (active && !cs.entered) {
-                cs.entered = true;
-                const off = Math.max(0, time - cs.el.startTime);
-                try {
-                  if (Math.abs((m.currentTime || 0) - off) > 0.3) m.currentTime = off;
-                } catch {}
-                m.play().catch(() => {});
-              } else if (!active && cs.entered) {
-                if (time < cs.el.startTime) cs.entered = false;
-                else m.pause();
-              }
-            } catch {}
-            // Volume automation every frame: smooth via setTargetAtTime.
-            try {
-              const vol =
-                cs.kind === 'audio'
-                  ? getExportAudioVolume(cs.el as AudioElement, time)
-                  : getExportVideoVolume(cs.el as VideoElement, time);
-              if (cs.gain) cs.gain.gain.setTargetAtTime(vol, audioCtx.currentTime, 0.03);
-              else (m as HTMLMediaElement).volume = Math.max(0, Math.min(1, vol));
-            } catch {}
-          }
-
-          const frame = Math.floor(time * fps);
-          if (frame !== lastDrawnFrame) {
-            lastDrawnFrame = frame;
-            try {
-              renderCompositionFrame(ctx, clipElements, time, width, height);
-            } catch (err) {
-              console.warn('Frame render failed:', err);
-            }
-            const pct = Math.round((time / duration) * 100);
-            setProgress(pct);
-            setStatusText(`Capturing ${time.toFixed(1)}s of ${duration}s (video + audio, realtime)...`);
-          }
-
-          // Small audio tail so reverb/one-shots aren't hard-cut.
-          if (elapsed >= duration + 0.4) { resolve(); return; }
-          requestAnimationFrame(tick);
-        };
-        requestAnimationFrame(tick);
-      });
-
-      // 6. Teardown media before finalizing the container.
-      stopAllPooledMedia();
-      if (cancelRef.current) {
-        try { recorder.stop(); } catch {}
-        await stopped;
-        setStatusText('Export cancelled.');
-        setProgress(0);
-        return;
-      }
-
-      setStatusText('Finalizing video container...');
-      recorder.stop();
-      await stopped;
-
-      const type = mimeType || 'video/webm';
-      const blob = new Blob(chunks, { type });
-      if (blob.size === 0) {
-        throw new Error('Recorder produced no data — try a shorter duration or a different browser.');
-      }
-      const url = URL.createObjectURL(blob);
-      setDownloadUrl(url);
-      setProgress(100);
-      setStatusText('Video successfully rendered with picture + sound!');
+      setResult(res);
+      setStatusText(`Rendered via ${res.encoderUsed}`);
     } catch (err: any) {
-      console.error('Export failed:', err);
-      stopAllPooledMedia();
       if (err?.message === 'Export cancelled.') {
         setStatusText('Export cancelled.');
         setProgress(0);
       } else {
-        setErrorMessage(err.message || 'An unexpected rendering error occurred during export.');
-        setStatusText('Render failed.');
+        setErrorMessage(err?.message || 'Unexpected rendering error occurred.');
+        setStatusText('Export failed.');
       }
     } finally {
       setExporting(false);
     }
   };
 
-  const copyFfmpegCommand = () => {
-    navigator.clipboard.writeText(ffmpegCmd);
-    setCopiedCmd(true);
-    setTimeout(() => setCopiedCmd(false), 2000);
+  const handleSaveFile = async () => {
+    if (!result) return;
+    const saved = await saveExportedBlob(result.blob, sanitizedName, result.extension);
+    if (saved.savedPath) {
+      setSavedPath(saved.savedPath);
+    }
+  };
+
+  const handleRevealInExplorer = async () => {
+    if (!savedPath) return;
+    try {
+      const { invoke } = await import('@tauri-apps/api/core');
+      await invoke('reveal_in_explorer', { path: savedPath });
+    } catch {}
+  };
+
+  const formatFileSize = (bytes: number) => {
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
   };
 
   return (
@@ -309,7 +156,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       style={{
         position: 'fixed',
         inset: 0,
-        background: 'rgba(0, 0, 0, 0.75)',
+        background: 'rgba(0, 0, 0, 0.78)',
         backdropFilter: 'blur(6px)',
         zIndex: 100,
         display: 'flex',
@@ -317,46 +164,75 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         justifyContent: 'center',
         padding: '20px',
       }}
-      onClick={onClose}
+      onClick={() => { if (!exporting) onClose(); }}
     >
       <div
         style={{
           background: 'var(--bg-surface)',
           border: '1px solid var(--border-color)',
-          borderRadius: '10px',
+          borderRadius: '12px',
           width: '100%',
-          maxWidth: '560px',
+          maxWidth: '580px',
           padding: '24px',
-          boxShadow: '0 20px 50px rgba(0, 0, 0, 0.8)',
+          boxShadow: '0 24px 60px rgba(0, 0, 0, 0.85)',
           display: 'flex',
           flexDirection: 'column',
           gap: '16px',
         }}
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Modal Header */}
+        {/* Header */}
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid var(--border-color)', paddingBottom: '12px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <div className="brand-icon-chip" style={{ width: '28px', height: '28px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+            <div className="brand-icon-chip" style={{ width: '30px', height: '30px' }}>
               <Film size={16} />
             </div>
             <div>
-              <h2 style={{ fontSize: '15px', fontWeight: 600, color: '#fff' }}>Export MP4 Video</h2>
-              <p style={{ fontSize: '11px', color: 'var(--text-muted)' }}>Realtime capture with video + audio, then convert via FFmpeg</p>
+              <h2 style={{ fontSize: '15px', fontWeight: 600, color: '#fff' }}>Export RetroCut Video</h2>
+              <p style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                Deterministic offline MP4 (H.264/AAC), Animated GIF, or WebM — zero external CLI required
+              </p>
             </div>
           </div>
-          <button 
-            className="editor-btn" 
+          <button
+            className="editor-btn"
             style={{ padding: '4px', border: 'none', background: 'transparent' }}
-            onClick={onClose}
+            onClick={() => { if (!exporting) onClose(); }}
           >
             <X size={16} />
           </button>
         </div>
 
-        {/* Configurable Export Settings (Active prior to render) */}
-        {!exporting && !downloadUrl && (
+        {/* Settings Form */}
+        {!exporting && !result && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+            {/* Format Tabs */}
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '8px' }}>
+              {[
+                { id: 'mp4' as const, label: 'MP4 Video', desc: 'H.264 + AAC (Best)' },
+                { id: 'gif' as const, label: 'Animated GIF', desc: 'Memes & Discord' },
+                { id: 'webm' as const, label: 'WebM Video', desc: 'VP9 / Web' },
+              ].map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setFormat(opt.id)}
+                  style={{
+                    padding: '10px',
+                    borderRadius: '8px',
+                    border: `1px solid ${format === opt.id ? 'var(--accent)' : 'var(--border-color)'}`,
+                    background: format === opt.id ? 'rgba(59, 130, 246, 0.14)' : 'var(--bg-panel)',
+                    color: '#fff',
+                    textAlign: 'left',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <div style={{ fontSize: '12px', fontWeight: 600 }}>{opt.label}</div>
+                  <div style={{ fontSize: '10px', color: 'var(--text-muted)', marginTop: '2px' }}>{opt.desc}</div>
+                </button>
+              ))}
+            </div>
+
             {/* Output File Name */}
             <div>
               <label style={{ fontSize: '11px', fontWeight: 500, color: 'var(--text-muted)', display: 'block', marginBottom: '4px' }}>
@@ -368,33 +244,33 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                   value={filename}
                   onChange={(e) => setFilename(e.target.value)}
                   className="editor-select"
-                  style={{ flex: 1, padding: '6px 10px', fontSize: '12px' }}
-                  placeholder="xp_simulation"
+                  style={{ flex: 1, padding: '7px 10px', fontSize: '12px' }}
                 />
-                <span style={{ fontSize: '12px', color: 'var(--text-dim)' }}>.mp4</span>
+                <span style={{ fontSize: '12px', color: 'var(--text-dim)', fontFamily: 'JetBrains Mono, monospace' }}>
+                  .{format}
+                </span>
               </div>
             </div>
 
-            {/* Resolution and FPS Grid */}
-            <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr', gap: '10px' }}>
+            {/* Resolution, FPS, Quality */}
+            <div style={{ display: 'grid', gridTemplateColumns: '1.8fr 1fr 1fr', gap: '10px' }}>
               <div>
                 <label style={{ fontSize: '11px', fontWeight: 500, color: 'var(--text-muted)', display: 'block', marginBottom: '4px' }}>
                   Resolution
                 </label>
                 <select
                   className="editor-select"
-                  style={{ width: '100%', padding: '6px 8px' }}
+                  style={{ width: '100%', padding: '7px 8px' }}
                   value={`${exportWidth}x${exportHeight}`}
-                  onChange={(e) => {
-                    const [w, h] = e.target.value.split('x').map(Number);
-                    setExportWidth(w);
-                    setExportHeight(h);
-                  }}
+                  onChange={(e) => handleResolutionChange(e.target.value)}
                 >
                   <option value="1920x1080">1920 × 1080 (1080p 16:9)</option>
                   <option value="1280x720">1280 × 720 (720p 16:9)</option>
-                  <option value="1024x768">1024 × 768 (XP CRT 4:3)</option>
-                  <option value="800x600">800 × 600 (Classic XP 4:3)</option>
+                  <option value="1080x1920">1080 × 1920 (9:16 Reels/Shorts)</option>
+                  <option value="1080x1080">1080 × 1080 (1:1 Square)</option>
+                  <option value="1024x768">1024 × 768 (Retro CRT 4:3)</option>
+                  <option value="800x600">800 × 600 (Classic 4:3)</option>
+                  <option value="3840x2160">3840 × 2160 (4K UHD) {!isPro ? '★ Pro' : ''}</option>
                 </select>
               </div>
 
@@ -404,29 +280,66 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 </label>
                 <select
                   className="editor-select"
-                  style={{ width: '100%', padding: '6px 8px' }}
+                  style={{ width: '100%', padding: '7px 8px' }}
                   value={exportFps}
-                  onChange={(e) => setExportFps(Number(e.target.value))}
+                  onChange={(e) => handleFpsChange(Number(e.target.value))}
                 >
                   <option value="24">24 FPS</option>
                   <option value="30">30 FPS</option>
-                  <option value="60">60 FPS</option>
+                  <option value="60">60 FPS {!isPro ? '★ Pro' : ''}</option>
                 </select>
               </div>
 
               <div>
                 <label style={{ fontSize: '11px', fontWeight: 500, color: 'var(--text-muted)', display: 'block', marginBottom: '4px' }}>
-                  Duration
+                  Quality
                 </label>
-                <div style={{ padding: '6px 8px', background: 'var(--bg-input)', border: '1px solid var(--border-color)', borderRadius: '6px', fontSize: '12px', color: '#fff', textAlign: 'center' }}>
-                  {settings.duration}s
-                </div>
+                <select
+                  className="editor-select"
+                  style={{ width: '100%', padding: '7px 8px' }}
+                  value={quality}
+                  onChange={(e) => setQuality(e.target.value as ExportQuality)}
+                >
+                  <option value="standard">Standard</option>
+                  <option value="high">High</option>
+                  <option value="ultra">Ultra</option>
+                </select>
               </div>
             </div>
+
+            {/* Free vs Pro notice */}
+            {!isPro && (
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '10px',
+                  padding: '10px 12px',
+                  borderRadius: '8px',
+                  background: 'rgba(245, 158, 11, 0.08)',
+                  border: '1px solid rgba(245, 158, 11, 0.28)',
+                  fontSize: '11px',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#fcd34d' }}>
+                  <Sparkles size={15} />
+                  <span>Free tier exports full 1080p MP4 with a tiny corner badge. Unlock Pro ($7.99 once) for clean 4K/60fps!</span>
+                </div>
+                <button
+                  type="button"
+                  className="editor-btn"
+                  style={{ padding: '4px 10px', fontSize: '11px', borderColor: '#f59e0b', color: '#fcd34d', flexShrink: 0 }}
+                  onClick={onOpenUpgrade}
+                >
+                  <Crown size={12} /> Go Pro
+                </button>
+              </div>
+            )}
           </div>
         )}
 
-        {/* Error Alert Display */}
+        {/* Error */}
         {errorMessage && (
           <div style={{ display: 'flex', alignItems: 'flex-start', gap: '8px', background: 'rgba(239, 68, 68, 0.1)', border: '1px solid rgba(239, 68, 68, 0.3)', padding: '12px', borderRadius: '6px', color: '#ef4444', fontSize: '12px' }}>
             <AlertCircle size={16} style={{ flexShrink: 0, marginTop: '2px' }} />
@@ -437,7 +350,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           </div>
         )}
 
-        {/* Active Rendering Progress Display */}
+        {/* Progress */}
         {exporting && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', background: 'var(--bg-panel)', padding: '14px', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px' }}>
@@ -449,66 +362,61 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 style={{
                   height: '100%',
                   width: `${progress}%`,
-                  background: 'linear-gradient(90deg, #3b82f6, #6366f1)',
-                  transition: 'width 0.2s ease',
+                  background: 'linear-gradient(90deg, #3b82f6, #10b981)',
+                  transition: 'width 0.15s ease',
                 }}
               />
             </div>
             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11px', color: 'var(--text-dim)' }}>
-              <span>Target: {exportWidth}×{exportHeight} @ {exportFps}fps</span>
-              <span>Total frames: {totalFrames}</span>
+              <span>Target: {exportWidth}×{exportHeight} @ {exportFps}fps ({format.toUpperCase()})</span>
+              <span>{totalFrames} frames • {settings.duration}s</span>
             </div>
           </div>
         )}
 
-        {/* Completed State */}
-        {downloadUrl && !exporting && (
+        {/* Complete */}
+        {result && !exporting && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', background: 'rgba(16, 185, 129, 0.08)', border: '1px solid rgba(16, 185, 129, 0.3)', padding: '14px', borderRadius: '8px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#10b981' }}>
-              <CheckCircle size={18} />
-              <span style={{ fontWeight: 600, fontSize: '13px' }}>Composition Render Complete!</span>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#10b981' }}>
+                <CheckCircle size={18} />
+                <span style={{ fontWeight: 600, fontSize: '13px' }}>Render Complete!</span>
+              </div>
+              <span style={{ fontSize: '11px', color: 'var(--text-muted)', fontFamily: 'JetBrains Mono, monospace' }}>
+                {formatFileSize(result.blob.size)}
+              </span>
             </div>
             <p style={{ fontSize: '11px', color: 'var(--text-muted)', lineHeight: 1.4 }}>
-              The composition was captured in realtime with video-clip picture, audio tracks, XP window chrome, dialogs, and text.
-              Keep this tab visible during capture — background tabs throttle rendering.
+              Encoder: <strong style={{ color: 'var(--text-main)' }}>{result.encoderUsed}</strong>
+              {savedPath ? ` • Saved to ${savedPath}` : ''}
             </p>
-
-            <div style={{ display: 'flex', gap: '8px', marginTop: '4px' }}>
-              <a
-                href={downloadUrl}
-                download={`${sanitizedName}_raw.webm`}
+            <div style={{ display: 'flex', gap: '8px' }}>
+              <button
+                type="button"
                 className="editor-btn primary"
-                style={{ flex: 1, justifyContent: 'center', textDecoration: 'none', padding: '8px' }}
+                style={{ flex: 1, justifyContent: 'center', padding: '9px' }}
+                onClick={handleSaveFile}
               >
                 <Download size={15} />
-                <span>Download Rendered Video ({sanitizedName}_raw.webm)</span>
-              </a>
-            </div>
-
-            {/* Direct FFmpeg Command Helper */}
-            <div style={{ borderTop: '1px solid rgba(255,255,255,0.08)', paddingTop: '10px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px' }}>
-                <span style={{ fontSize: '10px', color: 'var(--text-dim)', textTransform: 'uppercase', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                  <Terminal size={12} /> Convert to H.264 MP4 via FFmpeg CLI
-                </span>
+                <span>Save {sanitizedName}.{result.extension}</span>
+              </button>
+              {savedPath && (
                 <button
+                  type="button"
                   className="editor-btn"
-                  style={{ padding: '2px 6px', fontSize: '10px' }}
-                  onClick={copyFfmpegCommand}
+                  style={{ padding: '9px 12px' }}
+                  onClick={handleRevealInExplorer}
                 >
-                  {copiedCmd ? <Check size={11} color="#10b981" /> : <Copy size={11} />}
-                  <span>{copiedCmd ? 'Copied' : 'Copy Command'}</span>
+                  <FolderOpen size={15} />
+                  <span>Open Folder</span>
                 </button>
-              </div>
-              <code style={{ display: 'block', background: 'var(--bg-input)', padding: '6px 8px', borderRadius: '4px', fontSize: '10px', color: '#60a5fa', overflowX: 'auto', whiteSpace: 'nowrap' }}>
-                {ffmpegCmd}
-              </code>
+              )}
             </div>
           </div>
         )}
 
-        {/* Action Buttons */}
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '8px' }}>
+        {/* Footer Actions */}
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '4px' }}>
           <button
             className="editor-btn"
             onClick={() => {
@@ -516,21 +424,17 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               else onClose();
             }}
           >
-            {exporting ? 'Cancel Export' : 'Cancel'}
+            {exporting ? 'Cancel Export' : 'Close'}
           </button>
-          {!downloadUrl ? (
+          {!result && (
             <button
               className="editor-btn primary"
               onClick={handleStartExport}
               disabled={exporting}
-              style={{ minWidth: '130px', justifyContent: 'center' }}
+              style={{ minWidth: '140px', justifyContent: 'center' }}
             >
               <Download size={14} />
-              <span>{exporting ? 'Rendering...' : 'Start Render'}</span>
-            </button>
-          ) : (
-            <button className="editor-btn primary" onClick={onClose}>
-              Done
+              <span>{exporting ? 'Rendering...' : `Export ${format.toUpperCase()}`}</span>
             </button>
           )}
         </div>

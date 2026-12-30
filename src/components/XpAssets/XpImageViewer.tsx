@@ -1,19 +1,23 @@
 import React from 'react';
-import { ImageViewerElement } from '../../types/editor';
+import { ImageViewerElement, RetroTheme } from '../../types/editor';
 import { XpTitlebarButtons } from './XpTitlebarButtons';
 import { formatFriendlyTitle } from '../../utils/filePicker';
+import { getThemePalette, SAMPLE_ART, XP_ICON_PATHS } from '../../utils/xpAssets';
 
 interface XpImageViewerProps {
   element: ImageViewerElement;
   isSelected: boolean;
+  theme?: RetroTheme;
   onUpdateProps?: (updates: Partial<ImageViewerElement>) => void;
 }
 
 export const XpImageViewer: React.FC<XpImageViewerProps> = ({
   element,
   isSelected,
+  theme = 'luna-blue',
   onUpdateProps,
 }) => {
+  const pal = getThemePalette(theme);
   const currentZoom = element.zoomLevel ?? 1;
   const currentRotation = element.rotation ?? 0;
 
@@ -31,25 +35,34 @@ export const XpImageViewer: React.FC<XpImageViewerProps> = ({
     onUpdateProps?.({ zoomLevel: 1, rotation: 0 });
   };
 
-  const rawTitle = element.title || `${element.imageName || 'Image'} - Windows Picture and Fax Viewer`;
+  const rawTitle = element.title || `${element.imageName || 'Image'} - Retro Picture Viewer`;
   const displayTitle = formatFriendlyTitle(rawTitle);
   const isActive = element.isActive !== false;
 
   return (
-    <div 
+    <div
       className="xp-window-chrome"
       style={{
         width: '100%',
         height: '100%',
-        boxShadow: isSelected 
-          ? '0 0 0 2px var(--accent), 0 8px 30px rgba(0,0,0,0.6)' 
+        background: pal.windowBg,
+        borderColor: pal.borderColor,
+        boxShadow: isSelected
+          ? '0 0 0 2px var(--accent), 0 8px 30px rgba(0,0,0,0.6)'
           : '2px 4px 16px rgba(0,0,0,0.5)',
       }}
     >
       {/* Title Bar */}
-      <div className={`xp-titlebar ${!isActive ? 'inactive' : ''}`}>
+      <div
+        className={`xp-titlebar ${!isActive ? 'inactive' : ''}`}
+        style={{
+          background: isActive
+            ? `linear-gradient(180deg, ${pal.titleActiveTop} 0%, ${pal.titleActiveMid} 18%, ${pal.titleActiveTop} 55%, ${pal.titleActiveBottom} 100%)`
+            : `linear-gradient(180deg, ${pal.titleInactiveTop} 0%, ${pal.titleInactiveBottom} 100%)`,
+        }}
+      >
         <div style={{ display: 'flex', alignItems: 'center', gap: '6px', overflow: 'hidden' }}>
-          <span style={{ fontSize: '13px' }}>🖼️</span>
+          <img src={XP_ICON_PATHS['paint']} alt="" style={{ width: '14px', height: '14px', flexShrink: 0 }} />
           <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
             {displayTitle}
           </span>
@@ -60,7 +73,7 @@ export const XpImageViewer: React.FC<XpImageViewerProps> = ({
       {/* Main Picture Viewport */}
       <div className="xp-image-viewer-viewport">
         <img
-          src={element.imageSrc || '/assets/Paint.jpg'}
+          src={element.imageSrc || SAMPLE_ART.paint}
           alt={element.imageName || 'Viewed Image'}
           className="xp-image-viewer-img"
           style={{

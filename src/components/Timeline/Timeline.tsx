@@ -1,11 +1,15 @@
 import React, { useRef, useState, useEffect } from 'react';
-import { 
-  Scissors, 
-  Trash2, 
-  ZoomIn, 
-  ZoomOut, 
+import {
+  Scissors,
+  Trash2,
+  ZoomIn,
+  ZoomOut,
   Magnet,
   Volume2,
+  VolumeX,
+  Lock,
+  Unlock,
+  Plus,
   Layers,
   AppWindow,
   MousePointer,
@@ -16,10 +20,10 @@ import {
   ChevronRight
 } from 'lucide-react';
 import { CanvasElement, Track, Keyframe, AssistantElement } from '../../types/editor';
-import { 
-  addOrUpdateKeyframe, 
+import {
+  addOrUpdateKeyframe,
   getAnimatedElementProps,
-  getPrevKeyframeProjectTime, 
+  getPrevKeyframeProjectTime,
   getNextKeyframeProjectTime,
   addOrUpdateDialogueKeyframe,
   evaluateAssistantDialogue
@@ -27,6 +31,7 @@ import {
 
 interface TimelineProps {
   elements: CanvasElement[];
+  tracks?: Track[];
   currentTime: number;
   duration: number;
   zoom: number;
@@ -39,10 +44,14 @@ interface TimelineProps {
   onZoomChange: (zoom: number) => void;
   onExtendDuration?: (newDuration: number) => void;
   onInteractionStart?: () => void;
+  onAddTrack?: (type: Track['type']) => void;
+  onToggleTrackMute?: (trackId: string) => void;
+  onToggleTrackLock?: (trackId: string) => void;
 }
 
 export const Timeline: React.FC<TimelineProps> = ({
   elements,
+  tracks: propTracks,
   currentTime,
   duration,
   zoom,
@@ -55,6 +64,9 @@ export const Timeline: React.FC<TimelineProps> = ({
   onZoomChange,
   onExtendDuration,
   onInteractionStart,
+  onAddTrack,
+  onToggleTrackMute,
+  onToggleTrackLock,
 }) => {
   const selectedElement = elements.find((el) => el.id === selectedElementId);
   const rulerRef = useRef<HTMLDivElement>(null);
@@ -76,6 +88,7 @@ export const Timeline: React.FC<TimelineProps> = ({
     startX: number;
     origStart: number;
     origDuration: number;
+    origMediaOffset?: number;
   } | null>(null);
 
   // Keyframe interaction state
@@ -88,16 +101,16 @@ export const Timeline: React.FC<TimelineProps> = ({
     duration: number;
   } | null>(null);
 
-  // 4 Standard multi-track timeline lanes
-  const tracks: Track[] = [
+  // Dynamic multi-track timeline lanes (defaults to 4 standard tracks)
+  const tracks: Track[] = propTracks && propTracks.length > 0 ? propTracks : [
     { id: 'track-4', name: 'Audio & SFX', type: 'audio', color: '#10b981' },
     { id: 'track-3', name: 'Overlays & Cursors', type: 'overlay', color: '#f59e0b' },
-    { id: 'track-2', name: 'XP Windows & Apps', type: 'video', color: '#3b82f6' },
+    { id: 'track-2', name: 'Retro Windows & Apps', type: 'video', color: '#3b82f6' },
     { id: 'track-1', name: 'Wallpaper & Desktop', type: 'video', color: '#8b5cf6' },
   ];
 
   // Pixels per second based on zoom factor
-  const pps = 45 * zoom; 
+  const pps = 45 * zoom;
   const timelineWidth = Math.max(1000, duration * pps + 200);
 
   // Time ruler ticks (adaptive step for any duration)
@@ -196,6 +209,10 @@ export const Timeline: React.FC<TimelineProps> = ({
             startTime: Number(proposedStart.toFixed(2)),
             duration: Number(newDuration.toFixed(2)),
           };
+          if (targetEl && (targetEl.type === 'audio' || targetEl.type === 'video')) {
+            const baseOff = trimmingClip.origMediaOffset ?? (targetEl as any).mediaOffset ?? 0;
+            updates.mediaOffset = Math.max(0, Number((baseOff + shift).toFixed(3)));
+          }
           if (targetEl && targetEl.keyframes && targetEl.keyframes.length > 0 && Math.abs(shift) > 0.0001) {
             updates.keyframes = targetEl.keyframes
               .map((k) => ({ ...k, time: Number((k.time - shift).toFixed(3)) }))
@@ -375,16 +392,33 @@ export const Timeline: React.FC<TimelineProps> = ({
       startX: e.clientX,
       origStart: el.startTime,
       origDuration: el.duration,
+      origMediaOffset: (el as any).mediaOffset || 0,
     });
   };
 
-  // Assign elements to specific track lanes
+  // Assign elements to specific track lanes (respecting dynamic tracks + all 16 element types)
   const getElementsForTrack = (trackId: string) => {
+    const knownTrackIds = new Set(tracks.map((t) => t.id));
     return elements.filter((el) => {
+      if (el.trackId && knownTrackIds.has(el.trackId)) {
+        return el.trackId === trackId;
+      }
       if (trackId === 'track-4') return el.type === 'audio';
-      if (trackId === 'track-3') return el.type === 'cursor' || el.type === 'text' || el.type === 'assistant';
-      if (trackId === 'track-2') return el.type === 'xp-window' || el.type === 'image-viewer' || el.type === 'dialog' || el.type === 'video';
-      return el.type === 'wallpaper' || el.type === 'taskbar' || el.type === 'desktop-icon';
+      if (trackId === 'track-3') return el.type === 'cursor' || el.type === 'text' || el.type === 'assistant' || el.type === 'bsod';
+      if (trackId === 'track-2') {
+        return (
+          el.type === 'xp-window' ||
+          el.type === 'image-viewer' ||
+          el.type === 'dialog' ||
+          el.type === 'video' ||
+          el.type === 'progress-dialog' ||
+          el.type === 'terminal' ||
+          el.type === 'messenger' ||
+          el.type === 'error-cascade'
+        );
+      }
+      if (trackId === 'track-1') return el.type === 'wallpaper' || el.type === 'taskbar' || el.type === 'desktop-icon';
+      return false;
     });
   };
 
@@ -610,8 +644,19 @@ export const Timeline: React.FC<TimelineProps> = ({
           
           {/* Header Row: Track Label spacer & Time Ruler */}
           <div style={{ display: 'flex', height: '26px', background: 'var(--timeline-ruler-bg)', borderBottom: '1px solid var(--border-color)', position: 'sticky', top: 0, zIndex: 20 }}>
-            <div className="track-header-cell" style={{ height: '100%', borderBottom: 'none' }}>
-              <span>TIMELINE TRACKS</span>
+            <div className="track-header-cell" style={{ height: '100%', borderBottom: 'none', justifyContent: 'space-between' }}>
+              <span>TRACKS ({tracks.length})</span>
+              {onAddTrack && (
+                <button
+                  type="button"
+                  className="timeline-tool-btn"
+                  style={{ padding: '1px 5px', fontSize: '9px', display: 'inline-flex', alignItems: 'center', gap: '2px' }}
+                  title="Add New Track"
+                  onClick={() => onAddTrack('video')}
+                >
+                  <Plus size={10} /> Add
+                </button>
+              )}
             </div>
             
             <div 
@@ -646,13 +691,55 @@ export const Timeline: React.FC<TimelineProps> = ({
           {/* Tracks Area */}
           {tracks.map((track) => {
             const trackElements = getElementsForTrack(track.id);
+            const sorted = [...trackElements].sort((a, b) => a.startTime - b.startTime || b.duration - a.duration);
+            const laneEnds: number[] = [];
+            const laneById = new Map<string, number>();
+            for (const item of sorted) {
+              const itemEnd = item.startTime + Math.max(0.5, item.duration);
+              let laneIdx = laneEnds.findIndex((end) => end <= item.startTime + 0.05);
+              if (laneIdx === -1) {
+                laneIdx = laneEnds.length;
+                laneEnds.push(itemEnd);
+              } else {
+                laneEnds[laneIdx] = itemEnd;
+              }
+              laneById.set(item.id, laneIdx);
+            }
+            const laneCount = Math.max(1, laneEnds.length);
+            const rowHeight = laneCount === 1 ? 38 : laneCount * 28 + 8;
 
             return (
-              <div key={track.id} className="timeline-track-row">
-                <div className="track-header-cell">
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <div style={{ width: '8px', height: '8px', borderRadius: '2px', background: track.color }} />
-                    <span style={{ color: 'var(--text-main)', fontSize: '11px', fontWeight: 500 }}>{track.name}</span>
+              <div key={track.id} className="timeline-track-row" style={{ height: `${rowHeight}px`, opacity: track.muted ? 0.5 : 1 }}>
+                <div className="track-header-cell" style={{ justifyContent: 'space-between', gap: '4px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '5px', minWidth: 0 }}>
+                    <div style={{ width: '7px', height: '7px', borderRadius: '2px', background: track.color, flexShrink: 0 }} />
+                    <span style={{ color: 'var(--text-main)', fontSize: '10px', fontWeight: 500, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                      {track.name}
+                    </span>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '2px', flexShrink: 0 }}>
+                    {onToggleTrackMute && (
+                      <button
+                        type="button"
+                        className="timeline-tool-btn"
+                        style={{ padding: '2px', color: track.muted ? '#ef4444' : 'var(--text-dim)' }}
+                        title={track.muted ? 'Unmute Track' : 'Mute Track'}
+                        onClick={() => onToggleTrackMute(track.id)}
+                      >
+                        {track.muted ? <VolumeX size={10} /> : <Volume2 size={10} />}
+                      </button>
+                    )}
+                    {onToggleTrackLock && (
+                      <button
+                        type="button"
+                        className="timeline-tool-btn"
+                        style={{ padding: '2px', color: track.locked ? '#f59e0b' : 'var(--text-dim)' }}
+                        title={track.locked ? 'Unlock Track' : 'Lock Track'}
+                        onClick={() => onToggleTrackLock(track.id)}
+                      >
+                        {track.locked ? <Lock size={10} /> : <Unlock size={10} />}
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -665,31 +752,66 @@ export const Timeline: React.FC<TimelineProps> = ({
                     const leftPx = el.startTime * pps;
                     const widthPx = Math.max(30, el.duration * pps);
                     const isAudio = el.type === 'audio';
+                    const laneIdx = laneById.get(el.id) ?? 0;
+                    const semanticClass = isAudio
+                      ? 'timeline-clip-audio'
+                      : el.type === 'cursor' || el.type === 'text' || el.type === 'assistant' || el.type === 'bsod'
+                      ? 'timeline-clip-overlay'
+                      : el.type === 'wallpaper' || el.type === 'taskbar' || el.type === 'desktop-icon'
+                      ? 'timeline-clip-desktop'
+                      : '';
 
                     return (
                       <div
                         key={el.id}
-                        className={`timeline-clip-block ${isSelected ? 'selected' : ''} ${isAudio ? 'timeline-clip-audio' : ''}`}
+                        className={`timeline-clip-block ${isSelected ? 'selected' : ''} ${semanticClass}`}
                         style={{
                           left: `${leftPx}px`,
                           width: `${widthPx}px`,
+                          top: laneCount === 1 ? '4px' : `${4 + laneIdx * 28}px`,
+                          bottom: laneCount === 1 ? '4px' : 'auto',
+                          height: laneCount === 1 ? undefined : '24px',
                         }}
-                        onMouseDown={(e) => handleClipMouseDown(e, el)}
+                        onMouseDown={(e) => {
+                          if (track.locked) return;
+                          handleClipMouseDown(e, el);
+                        }}
                         onClick={(e) => {
                           e.stopPropagation();
                           onSelectElement(el.id);
                         }}
                       >
+                        {/* Subtle Audio Waveform Bars */}
+                        {isAudio && (
+                          <div style={{ position: 'absolute', inset: '2px 6px', display: 'flex', alignItems: 'center', gap: '2px', opacity: 0.25, pointerEvents: 'none', overflow: 'hidden' }}>
+                            {Array.from({ length: Math.min(48, Math.max(6, Math.floor(widthPx / 5))) }).map((_, i) => (
+                              <div
+                                key={i}
+                                style={{
+                                  width: '2px',
+                                  height: `${25 + Math.round(Math.abs(Math.sin(i * 1.3 + el.startTime)) * 70)}%`,
+                                  background: '#6ee7b7',
+                                  borderRadius: '1px',
+                                  flexShrink: 0,
+                                }}
+                              />
+                            ))}
+                          </div>
+                        )}
+
                         {/* Left Trim Handle */}
                         <div 
                           className="trim-handle-left"
                           title="Trim Clip In-Point"
-                          onMouseDown={(e) => handleTrimMouseDown(e, el, 'left')}
+                          onMouseDown={(e) => {
+                            if (track.locked) return;
+                            handleTrimMouseDown(e, el, 'left');
+                          }}
                           onClick={(e) => e.stopPropagation()}
                         />
 
                         {/* Clip Content */}
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '5px', overflow: 'hidden', pointerEvents: 'none', width: '100%' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '5px', overflow: 'hidden', pointerEvents: 'none', width: '100%', position: 'relative', zIndex: 1 }}>
                           {getClipIcon(el.type)}
                           <span style={{ fontSize: '11px', fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                             {el.name}
@@ -822,7 +944,7 @@ export const Timeline: React.FC<TimelineProps> = ({
           <div 
             className="timeline-playhead"
             style={{ 
-              left: `${160 + currentTime * pps}px`,
+              left: `${148 + currentTime * pps}px`,
             }}
           >
             <div 

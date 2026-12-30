@@ -1,4 +1,4 @@
-export type ElementType = 
+export type ElementType =
   | 'wallpaper'
   | 'xp-window'
   | 'image-viewer'
@@ -9,7 +9,14 @@ export type ElementType =
   | 'taskbar'
   | 'audio'
   | 'video'
-  | 'assistant';
+  | 'assistant'
+  | 'bsod'
+  | 'progress-dialog'
+  | 'terminal'
+  | 'messenger'
+  | 'error-cascade';
+
+export type RetroTheme = 'luna-blue' | 'olive-green' | 'silver-metallic' | 'classic-2000';
 
 export type KeyframeProperty = 'x' | 'y' | 'width' | 'height' | 'rotation' | 'opacity' | 'volume';
 export type KeyframeEasing = 'linear' | 'ease-in' | 'ease-out' | 'ease-in-out';
@@ -59,7 +66,25 @@ export interface BaseElement {
 export interface DesktopIconItem {
   id: string;
   label: string;
-  iconType: 'my-computer' | 'recycle-bin' | 'recycle-bin-full' | 'folder' | 'internet' | 'my-documents' | 'notepad' | 'search' | 'help' | 'error' | 'warning' | 'info' | 'question' | string;
+  iconType:
+    | 'my-computer'
+    | 'recycle-bin'
+    | 'recycle-bin-full'
+    | 'folder'
+    | 'internet'
+    | 'my-documents'
+    | 'notepad'
+    | 'search'
+    | 'help'
+    | 'error'
+    | 'warning'
+    | 'info'
+    | 'question'
+    | 'terminal'
+    | 'media-player'
+    | 'chat'
+    | 'paint'
+    | string;
   x: number; // percentage
   y: number; // percentage
 }
@@ -76,14 +101,18 @@ export interface XpWindowElement extends BaseElement {
   type: 'xp-window';
   title: string;
   icon?: string;
-  windowType: 'generic' | 'notepad' | 'paint' | 'cdplayer' | 'error' | 'message-box';
+  windowType: 'generic' | 'notepad' | 'paint' | 'cdplayer' | 'browser' | 'error' | 'message-box';
   isActive: boolean;
   hasMenuBar: boolean;
   menuItems?: string[];
   hasStatusBar?: boolean;
   statusText?: string;
   contentImageSrc?: string;
+  contentVideoSrc?: string;
   contentText?: string;
+  typewriterEffect?: boolean;
+  typewriterSpeed?: number; // chars/sec
+  urlBarText?: string; // shown when windowType === 'browser'
   fitMode?: 'contain' | 'cover';
   isMaximized?: boolean;
 }
@@ -111,15 +140,28 @@ export interface DialogElement extends BaseElement {
 export interface DesktopIconElement extends BaseElement {
   type: 'desktop-icon';
   label: string;
-  iconType: 'my-computer' | 'recycle-bin' | 'recycle-bin-full' | 'folder' | 'internet' | 'my-documents' | 'notepad' | 'search' | 'help' | 'error' | 'warning' | 'info' | 'question' | string;
+  iconType: DesktopIconItem['iconType'];
   isSelected?: boolean;
 }
 
 export interface CursorElement extends BaseElement {
   type: 'cursor';
-  cursorType: 'default' | 'pointer' | 'hourglass' | 'text' | 'move' | 'busy' | 'helpsel' | 'no' | 'up' | 'size_ns' | 'size_we' | string;
+  cursorType:
+    | 'default'
+    | 'pointer'
+    | 'hourglass'
+    | 'text'
+    | 'move'
+    | 'busy'
+    | 'helpsel'
+    | 'no'
+    | 'up'
+    | 'size_ns'
+    | 'size_we'
+    | string;
   showMovementPath?: boolean;
   clickEffect?: 'none' | 'ripple' | 'press';
+  clickTimestamps?: number[]; // element-relative timestamps (seconds) when click ripple triggers
 }
 
 export interface TextElement extends BaseElement {
@@ -135,6 +177,8 @@ export interface TextElement extends BaseElement {
 export interface TaskbarElement extends BaseElement {
   type: 'taskbar';
   startMenuOpen?: boolean;
+  startLabel?: string;
+  userName?: string;
   timeString?: string;
   activeWindowTitles?: string[];
 }
@@ -146,6 +190,8 @@ export interface AudioElement extends BaseElement {
   loop?: boolean;
   fadeInDuration?: number; // seconds
   fadeOutDuration?: number; // seconds
+  mediaOffset?: number; // source trim in-point in seconds
+  assetId?: string;
 }
 
 export interface VideoElement extends BaseElement {
@@ -154,9 +200,13 @@ export interface VideoElement extends BaseElement {
   volume: number;
   fitMode?: 'contain' | 'cover';
   loop?: boolean;
+  mediaOffset?: number; // source trim in-point in seconds
+  assetId?: string;
+  windowFramed?: boolean; // optionally wrap video inside a retro OS media window!
+  windowTitle?: string;
 }
 
-export type AssistantCharacter = 'clippy';
+export type AssistantCharacter = 'byte' | 'clippy';
 export type AssistantPose = 'idle' | 'think' | 'noted' | 'listen' | 'check' | 'cool';
 export type BubblePosition = 'left' | 'right' | 'top' | 'top-left' | 'top-right';
 
@@ -164,9 +214,9 @@ export interface DialogueKeyframe {
   id: string;
   time: number; // element-relative timestamp in seconds
   dialogueText: string;
-  pose?: AssistantPose; // character pose / status
-  bubblePosition?: BubblePosition; // speech bubble placement
-  showDialogue?: boolean; // bubble visibility status
+  pose?: AssistantPose;
+  bubblePosition?: BubblePosition;
+  showDialogue?: boolean;
 }
 
 export interface AssistantElement extends BaseElement {
@@ -175,44 +225,110 @@ export interface AssistantElement extends BaseElement {
   pose: AssistantPose;
   isAnimated?: boolean;
   animationSpeed?: number;
-  
+
   // Dialogue bubble settings
   showDialogue?: boolean;
   dialogueText?: string;
   bubblePosition?: BubblePosition;
-  bubbleWidth?: number; // percentage of canvas (e.g. 24)
-  bubbleBgColor?: string; // e.g. '#FFFFE1'
-  bubbleTextColor?: string; // e.g. '#000000'
-  bubbleBorderColor?: string; // e.g. '#000000'
-  bubbleFontSize?: number; // e.g. 12
-  bubbleFontFamily?: string; // e.g. 'Tahoma, sans-serif'
-  bubblePadding?: number; // e.g. 10
-  bubbleCornerRadius?: number; // e.g. 8
-  
+  bubbleWidth?: number;
+  bubbleBgColor?: string;
+  bubbleTextColor?: string;
+  bubbleBorderColor?: string;
+  bubbleFontSize?: number;
+  bubbleFontFamily?: string;
+  bubblePadding?: number;
+  bubbleCornerRadius?: number;
+
   // Typewriter text animation
   typewriterEffect?: boolean;
-  typewriterSpeed?: number; // characters per second (default 25)
+  typewriterSpeed?: number;
 
-  // Optional fade-in / fade-out
-  fadeInDuration?: number; // seconds (0 for none)
-  fadeOutDuration?: number; // seconds (0 for none)
+  // Legacy fade-in / fade-out
+  fadeInDuration?: number;
+  fadeOutDuration?: number;
 
   // Dialogue keyframe animation
   dialogueKeyframes?: DialogueKeyframe[];
 }
 
-export type CanvasElement = 
-  | WallpaperElement 
-  | XpWindowElement 
+// --- NEW COMPLETE RETRO ELEMENTS ---
+
+export interface BsodElement extends BaseElement {
+  type: 'bsod';
+  headerText: string;
+  errorCode: string;
+  moduleName: string;
+  detailsText: string;
+  bgColor?: string;
+  animateDump?: boolean;
+}
+
+export interface ProgressDialogElement extends BaseElement {
+  type: 'progress-dialog';
+  dialogTitle: string;
+  actionText: string;
+  fromToText: string;
+  speedText: string;
+  progressStart: number; // 0-100
+  progressEnd: number;   // 0-100
+}
+
+export interface TerminalElement extends BaseElement {
+  type: 'terminal';
+  windowTitle: string;
+  promptPrefix: string;
+  commandText: string;
+  textColor?: string;
+  bgColor?: string;
+  typewriterEffect?: boolean;
+  typewriterSpeed?: number;
+}
+
+export interface MessengerMessage {
+  id: string;
+  sender: string;
+  text: string;
+  timeOffset: number; // seconds after element startTime when message appears
+  isMe: boolean;
+}
+
+export interface MessengerElement extends BaseElement {
+  type: 'messenger';
+  windowTitle: string;
+  contactName: string;
+  statusText: string;
+  messages: MessengerMessage[];
+  showTypingIndicator?: boolean;
+}
+
+export interface ErrorCascadeElement extends BaseElement {
+  type: 'error-cascade';
+  dialogTitle: string;
+  message: string;
+  iconType: 'error' | 'warning' | 'info' | 'question';
+  count: number;       // max cascaded windows (e.g. 12)
+  stepX: number;       // percentage offset per step (e.g. 2.4)
+  stepY: number;       // percentage offset per step (e.g. 3.0)
+  intervalSec: number; // seconds between each popup spawning (e.g. 0.14)
+}
+
+export type CanvasElement =
+  | WallpaperElement
+  | XpWindowElement
   | ImageViewerElement
   | DialogElement
   | DesktopIconElement
-  | CursorElement 
-  | TextElement 
+  | CursorElement
+  | TextElement
   | TaskbarElement
   | AudioElement
   | VideoElement
-  | AssistantElement;
+  | AssistantElement
+  | BsodElement
+  | ProgressDialogElement
+  | TerminalElement
+  | MessengerElement
+  | ErrorCascadeElement;
 
 export interface Track {
   id: string;
@@ -220,7 +336,16 @@ export interface Track {
   type: 'video' | 'overlay' | 'audio';
   color: string;
   muted?: boolean;
+  solo?: boolean;
   locked?: boolean;
+}
+
+export interface CrtFilterSettings {
+  enabled: boolean;
+  scanlines: number;          // 0 to 1
+  vignette: number;           // 0 to 1
+  chromaticAberration: number;// 0 to 1
+  noise: number;              // 0 to 1
 }
 
 export interface CompositionSettings {
@@ -228,7 +353,9 @@ export interface CompositionSettings {
   height: number;
   fps: number;
   duration: number; // total duration in seconds
-  aspectRatio: '16:9' | '4:3';
+  aspectRatio: '16:9' | '4:3' | '9:16' | '1:1';
+  theme?: RetroTheme;
+  crtFilter?: CrtFilterSettings;
 }
 
 export interface EditorState {
@@ -236,8 +363,8 @@ export interface EditorState {
   isPlaying: boolean;
   isLooping?: boolean;
   isMuted?: boolean;
-  zoom: number; // timeline zoom
-  previewZoom: number; // preview canvas scale
+  zoom: number;
+  previewZoom: number;
   selectedElementId: string | null;
   activeSidebarTab: 'assets' | 'properties' | 'layers';
 }
@@ -249,6 +376,7 @@ export interface ProjectAsset {
   src: string;
   thumbnail?: string;
   size?: number;
+  duration?: number;
   addedAt?: string;
 }
 
@@ -257,6 +385,7 @@ export interface ProjectData {
   name: string;
   settings: CompositionSettings;
   elements: CanvasElement[];
+  tracks?: Track[];
   assets?: ProjectAsset[];
   savedAt: string;
 }

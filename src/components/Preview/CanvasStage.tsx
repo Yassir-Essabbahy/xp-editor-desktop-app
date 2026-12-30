@@ -1,8 +1,8 @@
 import React, { useRef, useState, useEffect } from 'react';
-import { 
-  CanvasElement, 
-  CompositionSettings, 
-  XpWindowElement, 
+import {
+  CanvasElement,
+  CompositionSettings,
+  XpWindowElement,
   WallpaperElement,
   ImageViewerElement,
   DialogElement,
@@ -10,7 +10,14 @@ import {
   TextElement,
   CursorElement,
   VideoElement,
-  AssistantElement
+  AssistantElement,
+  TaskbarElement,
+  BsodElement,
+  ProgressDialogElement,
+  TerminalElement,
+  MessengerElement,
+  ErrorCascadeElement,
+  RetroTheme,
 } from '../../types/editor';
 import { XpWindowFrame } from '../XpAssets/XpWindowFrame';
 import { XpImageViewer } from '../XpAssets/XpImageViewer';
@@ -20,9 +27,23 @@ import { XpDesktopIcon } from '../XpAssets/XpDesktopIcon';
 import { XpTextOverlay } from '../XpAssets/XpTextOverlay';
 import { XpCursor } from '../XpAssets/XpCursor';
 import { XpAssistant } from '../XpAssets/XpAssistant';
+import { XpTaskbar } from '../XpAssets/XpTaskbar';
+import { XpBsod } from '../XpAssets/XpBsod';
+import { XpProgressDialog } from '../XpAssets/XpProgressDialog';
+import { XpTerminal } from '../XpAssets/XpTerminal';
+import { XpMessenger } from '../XpAssets/XpMessenger';
+import { XpErrorCascade } from '../XpAssets/XpErrorCascade';
 import { XpTransformBox } from '../XpAssets/XpTransformBox';
-import { ZoomIn, ZoomOut, Maximize2 } from 'lucide-react';
-import { getAnimatedElementProps, getTransitionedElementProps, addOrUpdateKeyframe } from '../../utils/keyframeAnimation';
+import { XpTitlebarButtons } from '../XpAssets/XpTitlebarButtons';
+import { ZoomIn, ZoomOut, Maximize2, Tv } from 'lucide-react';
+import {
+  getAnimatedElementProps,
+  getTransitionedElementProps,
+  addOrUpdateKeyframe,
+  evaluateAudioVolume,
+} from '../../utils/keyframeAnimation';
+import { getThemePalette, RETRO_THEMES, XP_ICON_PATHS } from '../../utils/xpAssets';
+import { LicenseTier } from '../../utils/licensing';
 
 interface CanvasStageProps {
   elements: CanvasElement[];
@@ -31,6 +52,10 @@ interface CanvasStageProps {
   selectedElementId: string | null;
   previewZoom: number;
   isPlaying?: boolean;
+  isMuted?: boolean;
+  licenseTier?: LicenseTier;
+  onUpdateSettings?: (newSettings: Partial<CompositionSettings>) => void;
+  onOpenUpgrade?: () => void;
   onSelectElement: (id: string | null) => void;
   onUpdateElement: (id: string, updates: Partial<CanvasElement>) => void;
   onZoomChange: (zoom: number) => void;
@@ -39,21 +64,22 @@ interface CanvasStageProps {
 }
 
 /**
- * Timeline-synced video preview. Snaps to the playhead when scrubbing/paused
- * and plays along while the transport runs (preview stays muted; the export
- * mix carries the clip's audio). Offers one-click relinking when a blob: URL
- * died (e.g. project reopened after reload).
+ * Timeline-synced video preview supporting mediaOffset, preview audio volume,
+ * and optional Retro Media Player window frame!
  */
 const SyncedVideo: React.FC<{
   element: VideoElement;
   currentTime: number;
   isPlaying: boolean;
+  isMuted: boolean;
+  theme?: RetroTheme;
   onRelink: (src: string) => void;
-}> = ({ element, currentTime, isPlaying, onRelink }) => {
+}> = ({ element, currentTime, isPlaying, isMuted, theme = 'luna-blue', onRelink }) => {
   const videoRef = useRef<HTMLVideoElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const [failed, setFailed] = useState(false);
-  const relTime = Math.max(0, Math.min(element.duration, currentTime - element.startTime));
+  const relTime = Math.max(0, currentTime - element.startTime) + (element.mediaOffset || 0);
+  const pal = getThemePalette(theme);
 
   useEffect(() => {
     setFailed(false);
@@ -63,25 +89,32 @@ const SyncedVideo: React.FC<{
     const v = videoRef.current;
     if (!v || failed) return;
     try {
+      const vol = isMuted ? 0 : evaluateAudioVolume(element, currentTime);
+      v.muted = isMuted || vol <= 0.001;
+      v.volume = Math.max(0, Math.min(1, vol));
+
+      const srcDur = isFinite(v.duration) && v.duration > 0 ? v.duration : element.duration;
+      const target = element.loop && srcDur > 0 ? relTime % srcDur : Math.min(relTime, Math.max(0, srcDur - 0.05));
+
       if (isPlaying) {
-        if (v.readyState >= 1 && Math.abs(v.currentTime - relTime) > 0.35) {
-          v.currentTime = relTime;
+        if (v.readyState >= 1 && Math.abs(v.currentTime - target) > 0.35) {
+          v.currentTime = target;
         }
         if (v.paused) {
           v.play().catch(() => {});
         }
       } else {
         if (!v.paused) v.pause();
-        if (v.readyState >= 1 && Math.abs(v.currentTime - relTime) > 0.08) {
-          v.currentTime = relTime;
+        if (v.readyState >= 1 && Math.abs(v.currentTime - target) > 0.08) {
+          v.currentTime = target;
         }
       }
     } catch {}
-  }, [currentTime, isPlaying, failed, relTime]);
+  }, [currentTime, isPlaying, isMuted, failed, relTime, element]);
 
   const isBlob = (element.videoSrc || '').startsWith('blob:');
 
-  return (
+  const innerVideo = (
     <div style={{ width: '100%', height: '100%', position: 'relative', background: '#000' }}>
       {!failed ? (
         <video
@@ -96,7 +129,6 @@ const SyncedVideo: React.FC<{
             pointerEvents: 'none',
             background: '#000',
           }}
-          muted
           playsInline
           preload="auto"
           loop={element.loop}
@@ -123,7 +155,7 @@ const SyncedVideo: React.FC<{
           onMouseDown={(e) => e.stopPropagation()}
           onClick={(e) => e.stopPropagation()}
         >
-          <span>{isBlob ? 'Video file unlinked (blob URL expired after reload).' : 'Video could not be loaded.'}</span>
+          <span>{isBlob ? 'Video file unlinked.' : 'Video could not be loaded.'}</span>
           <button
             type="button"
             className="editor-btn primary"
@@ -147,6 +179,28 @@ const SyncedVideo: React.FC<{
       )}
     </div>
   );
+
+  if (!element.windowFramed) return innerVideo;
+
+  return (
+    <div className="xp-window-chrome" style={{ width: '100%', height: '100%', borderColor: pal.borderColor, background: pal.windowBg }}>
+      <div
+        className="xp-titlebar"
+        style={{
+          background: `linear-gradient(180deg, ${pal.titleActiveTop} 0%, ${pal.titleActiveMid} 18%, ${pal.titleActiveTop} 55%, ${pal.titleActiveBottom} 100%)`,
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', overflow: 'hidden' }}>
+          <img src={XP_ICON_PATHS['media-player']} alt="" style={{ width: '14px', height: '14px' }} />
+          <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+            {element.windowTitle || element.name || 'Retro Media Player'}
+          </span>
+        </div>
+        <XpTitlebarButtons showMinMax />
+      </div>
+      <div style={{ flex: 1, minHeight: 0 }}>{innerVideo}</div>
+    </div>
+  );
 };
 
 export const CanvasStage: React.FC<CanvasStageProps> = ({
@@ -156,6 +210,10 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
   selectedElementId,
   previewZoom,
   isPlaying,
+  isMuted,
+  licenseTier = 'free',
+  onUpdateSettings,
+  onOpenUpgrade,
   onSelectElement,
   onUpdateElement,
   onZoomChange,
@@ -163,12 +221,11 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
   onSeek,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
-  
-  // Drag move state
-  const [isDragging, setIsDragging] = useState(false);
-  const [dragStart, setDragStart] = useState<{ x: number; y: number; elX: number; elY: number } | null>(null);
 
-  // Resize state
+  const [isDragging, setIsDragging] = useState(false);
+  const [dragStart, setDragStart] = useState<{ x: number; y: number; elX: number; elY: number; elW: number; elH: number } | null>(null);
+  const [snapGuides, setSnapGuides] = useState<{ v: number | null; h: number | null }>({ v: null, h: null });
+
   const [resizing, setResizing] = useState<{
     handle: string;
     startX: number;
@@ -179,22 +236,15 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
     origH: number;
   } | null>(null);
 
-  // Filter elements active at the current playhead time
   let visibleElements = elements
     .filter((el) => {
-      // Ensure background wallpaper and taskbar remain active across composition
-      if (el.type === 'wallpaper' && el.startTime === 0) {
-        return el.visible && currentTime >= 0;
-      }
-      if (el.type === 'taskbar' && el.startTime === 0) {
-        return el.visible && currentTime >= 0;
-      }
-      const isTimeActive = currentTime >= (el.startTime - 0.001) && currentTime <= (el.startTime + el.duration + 0.001);
+      if (el.type === 'wallpaper' && el.startTime === 0) return el.visible && currentTime >= 0;
+      if (el.type === 'taskbar' && el.startTime === 0) return el.visible && currentTime >= 0;
+      const isTimeActive = currentTime >= el.startTime - 0.001 && currentTime <= el.startTime + el.duration + 0.001;
       return el.visible && isTimeActive;
     })
     .sort((a, b) => a.zIndex - b.zIndex);
 
-  // Avoid multiple overlapping cursor ghosts on screen while preserving clips
   const activeCursors = visibleElements.filter((el) => el.type === 'cursor');
   if (activeCursors.length > 1) {
     const topCursor = activeCursors[activeCursors.length - 1];
@@ -203,7 +253,6 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
 
   const selectedElement = elements.find((el) => el.id === selectedElementId);
 
-  // Dragging / Moving Support
   const handleMouseDown = (e: React.MouseEvent, element: CanvasElement) => {
     if (element.locked) return;
     e.stopPropagation();
@@ -217,10 +266,11 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
       y: e.clientY,
       elX: anim.x,
       elY: anim.y,
+      elW: anim.width,
+      elH: anim.height,
     });
   };
 
-  // Resize Handle Support
   const handleResizeStart = (handle: string, e: React.MouseEvent, element: CanvasElement) => {
     if (element.locked) return;
     e.stopPropagation();
@@ -244,15 +294,37 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
       if (!containerRef.current || !selectedElement) return;
       const rect = containerRef.current.getBoundingClientRect();
 
-      // Handling moving
       if (isDragging && dragStart) {
         const deltaX = ((e.clientX - dragStart.x) / rect.width) * 100;
         const deltaY = ((e.clientY - dragStart.y) / rect.height) * 100;
 
-        const newXVal = Math.max(-20, Math.min(100, dragStart.elX + deltaX));
-        const newYVal = Math.max(-20, Math.min(100, dragStart.elY + deltaY));
-        const elTime = Math.max(0, Math.min(selectedElement.duration, currentTime - selectedElement.startTime));
+        let newXVal = Math.max(-20, Math.min(100, dragStart.elX + deltaX));
+        let newYVal = Math.max(-20, Math.min(100, dragStart.elY + deltaY));
 
+        // Magnetic canvas center & edge alignment snapping (hold Alt to bypass)
+        let vGuide: number | null = null;
+        let hGuide: number | null = null;
+        if (!e.altKey) {
+          const cx = newXVal + dragStart.elW / 2;
+          const cy = newYVal + dragStart.elH / 2;
+          if (Math.abs(cx - 50) < 1.5) {
+            newXVal = 50 - dragStart.elW / 2;
+            vGuide = 50;
+          } else if (Math.abs(newXVal) < 1.2) {
+            newXVal = 0;
+            vGuide = 0;
+          }
+          if (Math.abs(cy - 50) < 1.5) {
+            newYVal = 50 - dragStart.elH / 2;
+            hGuide = 50;
+          } else if (Math.abs(newYVal) < 1.2) {
+            newYVal = 0;
+            hGuide = 0;
+          }
+        }
+        setSnapGuides({ v: vGuide, h: hGuide });
+
+        const elTime = Math.max(0, Math.min(selectedElement.duration, currentTime - selectedElement.startTime));
         let updatedKeyframes = selectedElement.keyframes;
         if (updatedKeyframes && updatedKeyframes.length > 0) {
           let updatedEl = addOrUpdateKeyframe(selectedElement, 'x', elTime, Number(newXVal.toFixed(2)));
@@ -270,7 +342,6 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
         });
       }
 
-      // Handling 8-point resizing
       if (resizing) {
         const deltaX = ((e.clientX - resizing.startX) / rect.width) * 100;
         const deltaY = ((e.clientY - resizing.startY) / rect.height) * 100;
@@ -279,26 +350,19 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
         let newY = resizing.origY;
         let newW = resizing.origW;
         let newH = resizing.origH;
-        const minSize = 6; // minimum 6% dimension
-
+        const minSize = 6;
         const handle = resizing.handle;
 
-        // East / West
-        if (handle.includes('e')) {
-          newW = Math.max(minSize, resizing.origW + deltaX);
-        } else if (handle.includes('w')) {
-          const maxDeltaX = resizing.origW - minSize;
-          const clampedDeltaX = Math.min(maxDeltaX, deltaX);
+        if (handle.includes('e')) newW = Math.max(minSize, resizing.origW + deltaX);
+        else if (handle.includes('w')) {
+          const clampedDeltaX = Math.min(resizing.origW - minSize, deltaX);
           newX = resizing.origX + clampedDeltaX;
           newW = resizing.origW - clampedDeltaX;
         }
 
-        // North / South
-        if (handle.includes('s')) {
-          newH = Math.max(minSize, resizing.origH + deltaY);
-        } else if (handle.includes('n')) {
-          const maxDeltaY = resizing.origH - minSize;
-          const clampedDeltaY = Math.min(maxDeltaY, deltaY);
+        if (handle.includes('s')) newH = Math.max(minSize, resizing.origH + deltaY);
+        else if (handle.includes('n')) {
+          const clampedDeltaY = Math.min(resizing.origH - minSize, deltaY);
           newY = resizing.origY + clampedDeltaY;
           newH = resizing.origH - clampedDeltaY;
         }
@@ -332,6 +396,7 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
       setIsDragging(false);
       setDragStart(null);
       setResizing(null);
+      setSnapGuides({ v: null, h: null });
     };
 
     if (isDragging || resizing) {
@@ -343,76 +408,157 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
       window.removeEventListener('mousemove', handleMouseMove);
       window.removeEventListener('mouseup', handleMouseUp);
     };
-  }, [isDragging, dragStart, resizing, selectedElement, onUpdateElement]);
+  }, [isDragging, dragStart, resizing, selectedElement, onUpdateElement, currentTime]);
+
+  const crt = settings.crtFilter;
+  const crtEnabled = Boolean(crt?.enabled);
+  const theme = settings.theme || 'luna-blue';
+  const isPro = licenseTier === 'pro';
+
+  const handleThemeChange = (nextTheme: RetroTheme) => {
+    const pal = RETRO_THEMES[nextTheme];
+    if (pal?.proOnly && !isPro) {
+      onOpenUpgrade?.();
+      return;
+    }
+    onUpdateSettings?.({ theme: nextTheme });
+  };
+
+  const handleToggleCrt = () => {
+    if (!crtEnabled && !isPro) {
+      onOpenUpgrade?.();
+      return;
+    }
+    const prev = crt || {
+      enabled: false,
+      scanlines: 0.45,
+      vignette: 0.38,
+      chromaticAberration: 0.25,
+      noise: 0.2,
+    };
+    onUpdateSettings?.({ crtFilter: { ...prev, enabled: !prev.enabled } });
+  };
 
   return (
     <div className="stage-viewport-wrapper" onClick={() => onSelectElement(null)}>
-      {/* Zoom / View Control Overlay */}
-      <div 
-        style={{ 
-          position: 'absolute', 
-          top: '16px', 
-          right: '20px', 
-          display: 'flex', 
-          alignItems: 'center', 
-          gap: '6px', 
-          background: 'rgba(20, 23, 29, 0.85)', 
-          backdropFilter: 'blur(8px)',
-          border: '1px solid var(--border-color)',
-          borderRadius: '6px',
-          padding: '4px 8px',
-          zIndex: 30
-        }}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <button 
-          className="editor-btn" 
-          style={{ padding: '3px 6px', border: 'none', background: 'transparent' }}
-          onClick={() => onZoomChange(Math.max(0.5, previewZoom - 0.1))}
+      {/* Centered Floating Acrylic Stage Pill */}
+      <div className="stage-acrylic-pill" onClick={(e) => e.stopPropagation()}>
+        <select
+          className="pill-select"
+          value={`${settings.width}x${settings.height}`}
+          onChange={(e) => {
+            const [w, h] = e.target.value.split('x').map(Number);
+            const ratio = w / h;
+            const aspect: CompositionSettings['aspectRatio'] =
+              ratio > 1.5 ? '16:9' : ratio < 0.8 ? '9:16' : Math.abs(ratio - 1) < 0.05 ? '1:1' : '4:3';
+            onUpdateSettings?.({ width: w, height: h, aspectRatio: aspect });
+          }}
+          title="Canvas Aspect Ratio & Resolution"
+        >
+          <option value="1920x1080">16:9 1080p</option>
+          <option value="1280x720">16:9 720p</option>
+          <option value="1080x1920">9:16 Vertical</option>
+          <option value="1080x1080">1:1 Square</option>
+          <option value="1024x768">4:3 CRT</option>
+          <option value="800x600">4:3 Retro</option>
+        </select>
+
+        <span className="pill-divider" />
+
+        <select
+          className="pill-select"
+          value={theme}
+          onChange={(e) => handleThemeChange(e.target.value as RetroTheme)}
+          title="Retro Desktop Theme"
+        >
+          {Object.values(RETRO_THEMES).map((t) => (
+            <option key={t.id} value={t.id}>
+              {t.name}{t.proOnly && !isPro ? ' ★' : ''}
+            </option>
+          ))}
+        </select>
+
+        <button
+          type="button"
+          className={`pill-btn ${crtEnabled ? 'active' : ''}`}
+          onClick={handleToggleCrt}
+          title={isPro ? 'Toggle Retro CRT Scanlines & Vignette' : 'Retro CRT Filter (RetroCut Pro)'}
+        >
+          <Tv size={12} />
+          <span>CRT FX</span>
+        </button>
+
+        <span className="pill-divider" />
+
+        <select
+          className="pill-select"
+          value={settings.fps || 30}
+          onChange={(e) => onUpdateSettings?.({ fps: Number(e.target.value) })}
+          title="Project Frame Rate"
+        >
+          <option value="24">24 fps</option>
+          <option value="30">30 fps</option>
+          <option value="60">60 fps</option>
+        </select>
+        <span
+          style={{ fontSize: '11px', color: 'var(--text-muted)', fontFamily: 'JetBrains Mono, monospace', padding: '0 3px' }}
+          title="Total composition duration"
+        >
+          {settings.duration.toFixed(0)}s
+        </span>
+
+        <span className="pill-divider" />
+
+        <button
+          type="button"
+          className="pill-btn"
+          style={{ padding: '3px 5px' }}
+          onClick={() => onZoomChange(Math.max(0.4, previewZoom - 0.1))}
           title="Zoom Out"
         >
-          <ZoomOut size={13} />
+          <ZoomOut size={12} />
         </button>
-        <span style={{ fontSize: '11px', color: 'var(--text-muted)', minWidth: '36px', textAlign: 'center' }}>
+        <span style={{ fontSize: '11px', color: 'var(--text-main)', minWidth: '34px', textAlign: 'center', fontFamily: 'JetBrains Mono, monospace' }}>
           {Math.round(previewZoom * 100)}%
         </span>
-        <button 
-          className="editor-btn" 
-          style={{ padding: '3px 6px', border: 'none', background: 'transparent' }}
+        <button
+          type="button"
+          className="pill-btn"
+          style={{ padding: '3px 5px' }}
           onClick={() => onZoomChange(Math.min(1.5, previewZoom + 0.1))}
           title="Zoom In"
         >
-          <ZoomIn size={13} />
+          <ZoomIn size={12} />
         </button>
-        <button 
-          className="editor-btn" 
-          style={{ padding: '3px 6px', border: 'none', background: 'transparent' }}
+        <button
+          type="button"
+          className="pill-btn"
+          style={{ padding: '3px 5px' }}
           onClick={() => onZoomChange(1)}
           title="Reset Zoom"
         >
-          <Maximize2 size={13} />
+          <Maximize2 size={12} />
         </button>
       </div>
 
-      {/* Modern Video Canvas Frame */}
-      <div 
+      {/* Video Canvas Frame */}
+      <div
         className="video-canvas-container"
         ref={containerRef}
         style={{
           aspectRatio: `${settings.width} / ${settings.height}`,
+          height: settings.height >= settings.width ? '92%' : undefined,
+          width: settings.height >= settings.width ? 'auto' : '100%',
+          maxHeight: '92%',
+          maxWidth: settings.height >= settings.width ? '92%' : '860px',
           transform: `scale(${previewZoom})`,
           transformOrigin: 'center center',
-          transition: (isDragging || resizing) ? 'none' : 'transform 0.1s ease',
+          transition: isDragging || resizing ? 'none' : 'transform 0.1s ease',
         }}
       >
         <div className="canvas-scene">
           {visibleElements.map((el) => {
             const isSelected = el.id === selectedElementId;
-            // Rendered props include entrance/exit transitions; keyframe editing
-            // and drag logic below intentionally keep using the base keyframed
-            // values so transition offsets are never baked into keyframes.
-            // Assistant opacity stays base here — XpAssistant applies the
-            // transition opacity itself (plus a selection floor while editing).
             const base = getAnimatedElementProps(el, currentTime);
             const full = getTransitionedElementProps(el, currentTime);
             const anim = el.type === 'assistant' ? { ...full, opacity: base.opacity } : full;
@@ -438,108 +584,69 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
                   onSelectElement(el.id);
                 }}
               >
-                {/* 1. Wallpaper with optional desktop icons */}
-                {el.type === 'wallpaper' && (
-                  <XpWallpaper 
-                    element={el as WallpaperElement} 
-                    isSelected={isSelected} 
-                  />
-                )}
-
-                {/* 2. XP Application Window */}
-                {el.type === 'xp-window' && (
-                  <XpWindowFrame 
-                    element={el as XpWindowElement} 
-                    isSelected={isSelected} 
-                  />
-                )}
-
-                {/* 3. XP Image Viewer Window (Windows Picture and Fax Viewer) */}
+                {el.type === 'wallpaper' && <XpWallpaper element={el as WallpaperElement} isSelected={isSelected} />}
+                {el.type === 'xp-window' && <XpWindowFrame element={el as XpWindowElement} isSelected={isSelected} currentTime={currentTime} theme={theme} />}
                 {el.type === 'image-viewer' && (
-                  <XpImageViewer
-                    element={el as ImageViewerElement}
-                    isSelected={isSelected}
-                    onUpdateProps={(updates) => onUpdateElement(el.id, updates)}
-                  />
+                  <XpImageViewer element={el as ImageViewerElement} isSelected={isSelected} theme={theme} onUpdateProps={(updates) => onUpdateElement(el.id, updates)} />
                 )}
-
-                {/* 4. XP Dialog / Error Message Box */}
-                {el.type === 'dialog' && (
-                  <XpDialog
-                    element={el as DialogElement}
-                    isSelected={isSelected}
-                  />
-                )}
-
-                {/* 5. XP Desktop Icon */}
-                {el.type === 'desktop-icon' && (
-                  <XpDesktopIcon
-                    element={el as DesktopIconElement}
-                    isSelected={isSelected}
-                  />
-                )}
-
-                {/* 6. Text Overlay / Notification Balloon */}
-                {el.type === 'text' && (
-                  <XpTextOverlay
-                    element={el as TextElement}
-                    isSelected={isSelected}
-                  />
-                )}
-
-                {/* 7. XP Mouse Cursor */}
-                {el.type === 'cursor' && (
-                  <XpCursor
-                    element={el as CursorElement}
-                    isSelected={isSelected}
-                  />
-                )}
-
-                {/* 8. Desktop Taskbar */}
-                {el.type === 'taskbar' && (
-                  <div className="xp-taskbar-asset">
-                    <div className="xp-start-button">
-                      <span style={{ fontSize: '13px' }}>🪟</span>
-                      <span>start</span>
-                    </div>
-                    <div className="xp-tray">
-                      <span>🔔</span>
-                      <span>11:45 PM</span>
-                    </div>
-                  </div>
-                )}
-
-                {/* 9. Video Clip (timeline-synced, muted preview) */}
+                {el.type === 'dialog' && <XpDialog element={el as DialogElement} isSelected={isSelected} theme={theme} />}
+                {el.type === 'desktop-icon' && <XpDesktopIcon element={el as DesktopIconElement} isSelected={isSelected} />}
+                {el.type === 'text' && <XpTextOverlay element={el as TextElement} isSelected={isSelected} />}
+                {el.type === 'cursor' && <XpCursor element={el as CursorElement} isSelected={isSelected} currentTime={currentTime} />}
+                {el.type === 'taskbar' && <XpTaskbar element={el as TaskbarElement} theme={theme} />}
                 {el.type === 'video' && (
                   <SyncedVideo
                     element={el as VideoElement}
                     currentTime={currentTime}
                     isPlaying={isPlaying ?? false}
+                    isMuted={isMuted ?? false}
+                    theme={theme}
                     onRelink={(src) => onUpdateElement(el.id, { videoSrc: src } as any)}
                   />
                 )}
+                {el.type === 'assistant' && <XpAssistant element={el as AssistantElement} isSelected={isSelected} currentTime={currentTime} />}
+                {el.type === 'bsod' && <XpBsod element={el as BsodElement} currentTime={currentTime} />}
+                {el.type === 'progress-dialog' && <XpProgressDialog element={el as ProgressDialogElement} isSelected={isSelected} currentTime={currentTime} theme={theme} />}
+                {el.type === 'terminal' && <XpTerminal element={el as TerminalElement} isSelected={isSelected} currentTime={currentTime} theme={theme} />}
+                {el.type === 'messenger' && <XpMessenger element={el as MessengerElement} isSelected={isSelected} currentTime={currentTime} theme={theme} />}
+                {el.type === 'error-cascade' && <XpErrorCascade element={el as ErrorCascadeElement} isSelected={isSelected} currentTime={currentTime} theme={theme} />}
 
-                {/* 10. Windows XP Assistant (Clippy + Dialogue Bubble) */}
-                {el.type === 'assistant' && (
-                  <XpAssistant
-                    element={el as AssistantElement}
-                    isSelected={isSelected}
-                    currentTime={currentTime}
-                  />
-                )}
-
-                {/* Interactive 8-point Transform Box */}
                 {isSelected && !el.locked && (
-                  <XpTransformBox
-                    element={el}
-                    onResizeStart={(handle, e) => handleResizeStart(handle, e, el)}
-                  />
+                  <XpTransformBox element={el} onResizeStart={(handle, e) => handleResizeStart(handle, e, el)} />
                 )}
               </div>
             );
           })}
 
-          {/* Mouse Movement Trajectory Path & Interactive Waypoint Markers */}
+          {/* Alignment Snapping Guides */}
+          {snapGuides.v !== null && (
+            <div style={{ position: 'absolute', left: `${snapGuides.v}%`, top: 0, bottom: 0, width: '1px', background: '#38bdf8', boxShadow: '0 0 6px #38bdf8', zIndex: 95, pointerEvents: 'none' }} />
+          )}
+          {snapGuides.h !== null && (
+            <div style={{ position: 'absolute', top: `${snapGuides.h}%`, left: 0, right: 0, height: '1px', background: '#38bdf8', boxShadow: '0 0 6px #38bdf8', zIndex: 95, pointerEvents: 'none' }} />
+          )}
+
+          {/* Live CRT Post-FX Preview Overlay */}
+          {crt?.enabled && (
+            <div
+              style={{
+                position: 'absolute',
+                inset: 0,
+                pointerEvents: 'none',
+                zIndex: 92,
+                backgroundImage:
+                  crt.scanlines > 0
+                    ? `repeating-linear-gradient(to bottom, rgba(0,0,0,${(crt.scanlines * 0.35).toFixed(2)}) 0px, rgba(0,0,0,${(crt.scanlines * 0.35).toFixed(2)}) 1px, transparent 1px, transparent 3px)`
+                    : undefined,
+                boxShadow:
+                  crt.vignette > 0
+                    ? `inset 0 0 ${Math.round(crt.vignette * 90)}px rgba(0, 0, 0, ${(crt.vignette * 0.75).toFixed(2)})`
+                    : undefined,
+              }}
+            />
+          )}
+
+          {/* Cursor Movement Trajectory Path & Waypoints */}
           {elements
             .filter((el): el is CursorElement => {
               if (el.type !== 'cursor') return false;
@@ -552,121 +659,49 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
               const isSelected = cursorEl.id === selectedElementId;
               const numSamples = 40;
               const trajectoryPoints: { x: number; y: number }[] = [];
-
               for (let i = 0; i <= numSamples; i++) {
-                const sampleRelTime = (i / numSamples) * cursorEl.duration;
-                const sampleTime = cursorEl.startTime + sampleRelTime;
+                const sampleTime = cursorEl.startTime + (i / numSamples) * cursorEl.duration;
                 const animPos = getAnimatedElementProps(cursorEl, sampleTime);
                 trajectoryPoints.push({ x: animPos.x, y: animPos.y });
               }
-
               const pathD = trajectoryPoints
                 .map((pt, idx) => `${idx === 0 ? 'M' : 'L'} ${pt.x.toFixed(2)} ${pt.y.toFixed(2)}`)
                 .join(' ');
-
-              // Find distinct keyframe times for waypoints
               const distinctTimes = Array.from(
-                new Set(
-                  (cursorEl.keyframes || [])
-                    .filter((k) => k.property === 'x' || k.property === 'y')
-                    .map((k) => k.time)
-                )
+                new Set((cursorEl.keyframes || []).filter((k) => k.property === 'x' || k.property === 'y').map((k) => k.time))
               ).sort((a, b) => a - b);
-
               const waypointTimes = distinctTimes.length > 0 ? distinctTimes : [0];
 
               return (
                 <React.Fragment key={`trajectory-${cursorEl.id}`}>
-                  {/* SVG dashed trajectory curve */}
                   <svg
                     viewBox="0 0 100 100"
                     preserveAspectRatio="none"
-                    style={{
-                      position: 'absolute',
-                      inset: 0,
-                      width: '100%',
-                      height: '100%',
-                      pointerEvents: 'none',
-                      zIndex: isSelected ? 85 : 65,
-                      overflow: 'visible',
-                    }}
+                    style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none', zIndex: isSelected ? 85 : 65, overflow: 'visible' }}
                   >
-                    <defs>
-                      <filter id={`glow-${cursorEl.id}`} x="-20%" y="-20%" width="140%" height="140%">
-                        <feDropShadow dx="0" dy="1" stdDeviation="1.5" floodColor="#000000" floodOpacity="0.8" />
-                      </filter>
-                    </defs>
                     <path
                       d={pathD}
                       fill="none"
-                      stroke={isSelected ? '#0055ea' : '#38bdf8'}
+                      stroke={isSelected ? '#3b82f6' : '#38bdf8'}
                       strokeWidth="2.2"
                       strokeDasharray="4 3"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
                       vectorEffect="non-scaling-stroke"
-                      filter={`url(#glow-${cursorEl.id})`}
                     />
                   </svg>
-
-                  {/* Interactive Waypoint Markers on Canvas */}
                   {waypointTimes.map((relTime, idx) => {
                     const pos = getAnimatedElementProps(cursorEl, cursorEl.startTime + relTime);
                     const isPlayheadNear = Math.abs(currentTime - (cursorEl.startTime + relTime)) < 0.12;
-
                     return (
                       <div
-                        key={`waypoint-${cursorEl.id}-${idx}-${relTime}`}
-                        style={{
-                          position: 'absolute',
-                          left: `${pos.x}%`,
-                          top: `${pos.y}%`,
-                          transform: 'translate(-50%, -50%)',
-                          zIndex: 90,
-                          cursor: 'pointer',
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '4px',
-                          userSelect: 'none',
-                        }}
+                        key={`wp-${cursorEl.id}-${idx}`}
+                        style={{ position: 'absolute', left: `${pos.x}%`, top: `${pos.y}%`, transform: 'translate(-50%, -50%)', zIndex: 90, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px' }}
                         onClick={(e) => {
                           e.stopPropagation();
                           onSelectElement(cursorEl.id);
                           onSeek?.(cursorEl.startTime + relTime);
                         }}
-                        title={`Waypoint ${idx + 1} at ${relTime.toFixed(2)}s (Click to seek)`}
                       >
-                        <div
-                          style={{
-                            width: isPlayheadNear ? '14px' : '10px',
-                            height: isPlayheadNear ? '14px' : '10px',
-                            borderRadius: '50%',
-                            background: isPlayheadNear ? '#f59e0b' : '#0055ea',
-                            border: '2px solid #ffffff',
-                            boxShadow: isPlayheadNear
-                              ? '0 0 8px rgba(245, 158, 11, 0.9)'
-                              : '0 0 5px rgba(0, 85, 234, 0.7)',
-                            transition: 'all 0.1s ease',
-                          }}
-                        />
-                        {isSelected && (
-                          <span
-                            style={{
-                              fontSize: '9px',
-                              fontWeight: 600,
-                              fontFamily: 'Tahoma, sans-serif',
-                              background: isPlayheadNear ? 'rgba(245, 158, 11, 0.95)' : 'rgba(0, 85, 234, 0.85)',
-                              color: '#ffffff',
-                              padding: '1px 4px',
-                              borderRadius: '3px',
-                              border: '1px solid rgba(255, 255, 255, 0.4)',
-                              boxShadow: '0 2px 4px rgba(0, 0, 0, 0.4)',
-                              whiteSpace: 'nowrap',
-                            }}
-                          >
-                            P{idx + 1} ({relTime.toFixed(1)}s)
-                          </span>
-                        )}
+                        <div style={{ width: isPlayheadNear ? '13px' : '9px', height: isPlayheadNear ? '13px' : '9px', borderRadius: '50%', background: isPlayheadNear ? '#f59e0b' : '#3b82f6', border: '2px solid #fff' }} />
                       </div>
                     );
                   })}

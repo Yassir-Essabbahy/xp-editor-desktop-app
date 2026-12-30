@@ -1,6 +1,6 @@
 import React, { useRef, useEffect, useState } from 'react';
 import { AssistantElement } from '../../types/editor';
-import { XP_ASSISTANT_POSE_MAP, XP_ASSISTANT_SHEET } from '../../utils/xpAssets';
+import { XP_ASSISTANT_POSE_MAP, XP_ASSISTANT_SHEET, XP_ASSISTANT_SHEET_FRAMES } from '../../utils/xpAssets';
 import { evaluateAssistantDialogue, getAnimatedElementProps, evaluateTransitions } from '../../utils/keyframeAnimation';
 
 interface XpAssistantProps {
@@ -17,7 +17,6 @@ function getCachedImage(src: string): HTMLImageElement {
     return assistantImageCache.get(src)!;
   }
   const img = new Image();
-  // Only set crossOrigin for remote http(s) URLs, not local relative paths
   if (src.startsWith('http://') || src.startsWith('https://')) {
     img.crossOrigin = 'anonymous';
   }
@@ -37,20 +36,15 @@ export const XpAssistant: React.FC<XpAssistantProps> = ({ element, isSelected, c
   const showDialogue = evalDialogue.showDialogue && Boolean(evalDialogue.dialogueText);
   const bubblePos = evalDialogue.bubblePosition;
 
-  // Opacity = keyframed base × entrance/exit transition (incl. legacy
-  // fadeIn/fadeOut fallback when no preset is set). Outer CanvasStage keeps
-  // base opacity for assistants so the product is applied exactly once here.
   const baseOpacity = getAnimatedElementProps(element, currentTime).opacity;
   const tr = evaluateTransitions(element, currentTime);
   let fadeAlpha = Math.max(0, Math.min(1, baseOpacity * tr.opacity));
   const relTime = currentTime - element.startTime;
 
-  // When selected in the editor, ensure the element is never invisible so the user can always see and edit it
   if (isSelected) {
     fadeAlpha = Math.max(fadeAlpha, 0.7);
   }
 
-  // Draw sprite frame on canvas if animated
   useEffect(() => {
     if (!isAnimated || !canvasRef.current) {
       setSpriteReady(false);
@@ -62,7 +56,7 @@ export const XpAssistant: React.FC<XpAssistantProps> = ({ element, isSelected, c
     if (!ctx) return;
 
     const sheetImg = getCachedImage(XP_ASSISTANT_SHEET);
-    const totalFrames = 33;
+    const totalFrames = XP_ASSISTANT_SHEET_FRAMES;
     const frameIndex = Math.max(0, Math.floor((Math.max(0, relTime) * animationSpeed) % totalFrames));
 
     const drawFrame = () => {
@@ -81,7 +75,7 @@ export const XpAssistant: React.FC<XpAssistantProps> = ({ element, isSelected, c
     }
   }, [isAnimated, relTime, animationSpeed]);
 
-  const poseImgSrc = XP_ASSISTANT_POSE_MAP[pose] || XP_ASSISTANT_POSE_MAP['idle'] || '/assets/xp/assistants/clippy/clippy.png';
+  const poseImgSrc = XP_ASSISTANT_POSE_MAP[pose] || XP_ASSISTANT_POSE_MAP['idle'];
 
   // Typewriter text animation calculation
   const isTypewriter = element.typewriterEffect ?? false;
@@ -148,8 +142,8 @@ export const XpAssistant: React.FC<XpAssistantProps> = ({ element, isSelected, c
             display: (isAnimated && spriteReady) ? 'none' : 'block',
           }}
           onError={(e) => {
-            // Robust fallback to base clippy image
-            (e.target as HTMLImageElement).src = '/assets/xp/assistants/clippy/clippy.png';
+            // Fallback to default Byte idle sprite
+            (e.target as HTMLImageElement).src = '/assets/retro/assistants/byte/byte_idle.png';
           }}
         />
 

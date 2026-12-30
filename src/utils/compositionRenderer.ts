@@ -1,22 +1,60 @@
-import { CanvasElement, XpWindowElement, WallpaperElement, ImageViewerElement, DialogElement, DesktopIconElement, TextElement, CursorElement, AssistantElement, VideoElement, AudioElement } from '../types/editor';
+import {
+  CanvasElement,
+  XpWindowElement,
+  WallpaperElement,
+  ImageViewerElement,
+  DialogElement,
+  DesktopIconElement,
+  TextElement,
+  CursorElement,
+  AssistantElement,
+  VideoElement,
+  AudioElement,
+  TaskbarElement,
+  BsodElement,
+  ProgressDialogElement,
+  TerminalElement,
+  MessengerElement,
+  ErrorCascadeElement,
+  RetroTheme,
+  CrtFilterSettings,
+} from '../types/editor';
 import { formatFriendlyTitle } from './filePicker';
-import { getAnimatedElementProps, getTransitionedElementProps, evaluateAssistantDialogue, evaluateTransitions, evaluateAudioVolume } from './keyframeAnimation';
-import { XP_ICON_PATHS, XP_CURSOR_PATHS, XP_ASSISTANT_SHEET, XP_ASSISTANT_POSE_MAP } from './xpAssets';
+import {
+  getAnimatedElementProps,
+  getTransitionedElementProps,
+  evaluateAssistantDialogue,
+  evaluateTransitions,
+  evaluateAudioVolume,
+} from './keyframeAnimation';
+import {
+  XP_ICON_PATHS,
+  XP_CURSOR_PATHS,
+  XP_ASSISTANT_SHEET,
+  XP_ASSISTANT_SHEET_FRAMES,
+  XP_ASSISTANT_POSE_MAP,
+  SAMPLE_ART,
+  getThemePalette,
+  RetroThemePalette,
+} from './xpAssets';
 
-// Cache for loaded HTML images
+export interface RenderFrameOptions {
+  theme?: RetroTheme;
+  crtFilter?: CrtFilterSettings;
+  showFreeBadge?: boolean;
+}
+
 const imageCache = new Map<string, HTMLImageElement>();
-
-// Media pools for video/audio clip elements. Owned by the renderer so the
-// export pass can draw video frames AND route element audio into one mix
-// from the same <video>/<audio> instances (preview uses its own instances).
 const videoPool = new Map<string, HTMLVideoElement>();
 const audioPool = new Map<string, HTMLAudioElement>();
-// One MediaElementSource per media element (browser throws on a second one),
-// reused across repeat exports.
 const mediaSourceMap = new WeakMap<HTMLMediaElement, { ctx: AudioContext; gain: GainNode }>();
 
 export function preloadImage(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve) => {
+    if (!src) {
+      resolve(new Image());
+      return;
+    }
     if (imageCache.has(src)) {
       resolve(imageCache.get(src)!);
       return;
@@ -29,49 +67,32 @@ export function preloadImage(src: string): Promise<HTMLImageElement> {
       imageCache.set(src, img);
       resolve(img);
     };
-    img.onerror = () => {
-      // Fallback if image fails
-      resolve(img);
-    };
+    img.onerror = () => resolve(img);
     img.src = src;
   });
 }
 
-// Preload all assets present in composition
 export async function preloadCompositionAssets(elements: CanvasElement[]): Promise<void> {
-  const promises: Promise<HTMLImageElement>[] = [];
+  const promises: Promise<HTMLImageElement>[] = [
+    preloadImage(SAMPLE_ART.logo),
+    ...Object.values(XP_ICON_PATHS).map((p) => preloadImage(p)),
+  ];
   const mediaPromises: Promise<unknown>[] = [];
 
   elements.forEach((el) => {
     if (el.type === 'wallpaper') {
       const wall = el as WallpaperElement;
-      if (wall.imageSrc) {
-        promises.push(preloadImage(wall.imageSrc));
-      }
-      if (wall.showDesktopIcons !== false) {
-        promises.push(preloadImage(XP_ICON_PATHS['my-computer']));
-        promises.push(preloadImage(XP_ICON_PATHS['my-documents']));
-        promises.push(preloadImage(XP_ICON_PATHS['recycle-bin']));
-        promises.push(preloadImage(XP_ICON_PATHS['internet']));
-      }
+      if (wall.imageSrc) promises.push(preloadImage(wall.imageSrc));
     } else if (el.type === 'xp-window' && (el as XpWindowElement).contentImageSrc) {
       promises.push(preloadImage((el as XpWindowElement).contentImageSrc!));
     } else if (el.type === 'image-viewer' && (el as ImageViewerElement).imageSrc) {
       promises.push(preloadImage((el as ImageViewerElement).imageSrc));
-    } else if (el.type === 'desktop-icon') {
-      const iconPath = XP_ICON_PATHS[(el as DesktopIconElement).iconType] || XP_ICON_PATHS['my-computer'];
-      if (iconPath) promises.push(preloadImage(iconPath));
     } else if (el.type === 'cursor') {
       const cursorPath = XP_CURSOR_PATHS[(el as CursorElement).cursorType] || XP_CURSOR_PATHS['default'];
       if (cursorPath) promises.push(preloadImage(cursorPath));
-    } else if (el.type === 'dialog') {
-      const dialogIconPath = XP_ICON_PATHS[(el as DialogElement).iconType] || XP_ICON_PATHS['error'];
-      if (dialogIconPath) promises.push(preloadImage(dialogIconPath));
     } else if (el.type === 'assistant') {
       promises.push(preloadImage(XP_ASSISTANT_SHEET));
-      Object.values(XP_ASSISTANT_POSE_MAP).forEach((src) => {
-        promises.push(preloadImage(src));
-      });
+      Object.values(XP_ASSISTANT_POSE_MAP).forEach((src) => promises.push(preloadImage(src)));
     } else if (el.type === 'video') {
       mediaPromises.push(preloadVideoForElement(el as VideoElement));
     } else if (el.type === 'audio') {
@@ -83,28 +104,17 @@ export async function preloadCompositionAssets(elements: CanvasElement[]): Promi
   });
 
   await Promise.all(promises);
-  // Media preloads must never block the export (dead blob URLs after a
-  // project reload, missing files, slow network) — bounded wait.
   await Promise.all(
     mediaPromises.map((p) =>
-      Promise.race([
-        p,
-        new Promise((resolve) => setTimeout(resolve, 5000)).then(() => null),
-      ]).catch(() => null)
+      Promise.race([p, new Promise((resolve) => setTimeout(resolve, 5000)).then(() => null)]).catch(() => null)
     )
   );
 }
 
-/**
- * Returns (creating if needed) the pooled <video> for a video clip element.
- * Pooled instance is paused by default; callers drive play/pause/seek.
- * Returns null when the element has no usable source.
- */
 export function getVideoElement(el: VideoElement): HTMLVideoElement | null {
   if (!el.videoSrc) return null;
   let v = videoPool.get(el.id);
   if (v && v.dataset.src === el.videoSrc) return v;
-  // Source changed (e.g. relinked file) — drop the stale instance.
   if (v) {
     try { v.pause(); } catch {}
     v.removeAttribute('src');
@@ -127,7 +137,6 @@ export function getVideoElement(el: VideoElement): HTMLVideoElement | null {
   return v;
 }
 
-/** Preloads a video clip until first frame is available (bounded wait). */
 export function preloadVideoForElement(el: VideoElement): Promise<HTMLVideoElement | null> {
   return new Promise((resolve) => {
     const v = getVideoElement(el);
@@ -145,10 +154,33 @@ export function preloadVideoForElement(el: VideoElement): Promise<HTMLVideoEleme
   });
 }
 
-/**
- * Returns (creating if needed) the pooled <audio> for an audio clip element.
- * File-based sources only — builtin: SFX ids are synthesized at mix time.
- */
+/** Deterministic async seek helper used by offline frame-by-frame export. */
+export async function seekVideoToTime(el: VideoElement, projectTime: number): Promise<void> {
+  const v = getVideoElement(el);
+  if (!v || v.readyState < 1) return;
+  const rel = Math.max(0, projectTime - el.startTime) + (el.mediaOffset || 0);
+  const srcDur = isFinite(v.duration) && v.duration > 0 ? v.duration : el.duration;
+  const target = el.loop && srcDur > 0 ? rel % srcDur : Math.min(rel, Math.max(0, srcDur - 0.04));
+  if (Math.abs(v.currentTime - target) < 0.025) return;
+
+  await new Promise<void>((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      v.removeEventListener('seeked', finish);
+      resolve();
+    };
+    v.addEventListener('seeked', finish);
+    try {
+      v.currentTime = Math.max(0, target);
+    } catch {
+      finish();
+    }
+    setTimeout(finish, 180);
+  });
+}
+
 export function getAudioElement(el: AudioElement): HTMLAudioElement | null {
   if (!el.audioSrc || el.audioSrc.startsWith('builtin:')) return null;
   let a = audioPool.get(el.id);
@@ -185,13 +217,11 @@ export function preloadAudioForElement(el: AudioElement): Promise<HTMLAudioEleme
   });
 }
 
-/** Pauses every pooled media element (export teardown / new export start). */
 export function stopAllPooledMedia(): void {
   videoPool.forEach((v) => { try { v.pause(); } catch {} });
   audioPool.forEach((a) => { try { a.pause(); } catch {} });
 }
 
-/** Drops pooled instances whose element no longer exists (or changed src). */
 export function pruneMediaPools(liveIds: Set<string>): void {
   videoPool.forEach((v, id) => {
     if (!liveIds.has(id)) {
@@ -208,12 +238,6 @@ export function pruneMediaPools(liveIds: Set<string>): void {
   });
 }
 
-/**
- * Routes a pooled media element into an export AudioContext mix, creating
- * the (single-per-element) MediaElementSource on first use. Returns the
- * per-element GainNode for volume automation, or null if routing failed
- * (e.g. CORS-tainted remote source — canvas video still draws, just silent).
- */
 export function routeMediaToMix(
   media: HTMLMediaElement,
   ctx: AudioContext,
@@ -239,7 +263,6 @@ export function routeMediaToMix(
   }
 }
 
-/** Current export-safe volume for an audio clip (keyframes × fades). */
 export function getExportAudioVolume(el: AudioElement, time: number): number {
   try {
     return evaluateAudioVolume(el as unknown as CanvasElement, time);
@@ -248,7 +271,6 @@ export function getExportAudioVolume(el: AudioElement, time: number): number {
   }
 }
 
-/** Current export-safe volume for a video clip's audio track. */
 export function getExportVideoVolume(el: VideoElement, time: number): number {
   try {
     return evaluateAudioVolume(el as unknown as CanvasElement, time);
@@ -257,12 +279,12 @@ export function getExportVideoVolume(el: VideoElement, time: number): number {
   }
 }
 
-// Helper to draw clean vector XP window buttons on Canvas 2D
 function drawTitlebarButtonsCanvas(
   ctx: CanvasRenderingContext2D,
   x: number,
   y: number,
   w: number,
+  pal: RetroThemePalette,
   btnSize = 20,
   showMinMax = true
 ) {
@@ -270,17 +292,15 @@ function drawTitlebarButtonsCanvas(
   const maxX = closeX - btnSize - 2;
   const minX = maxX - btnSize - 2;
 
-  // Close Button (Coral / Red)
   const closeGrad = ctx.createLinearGradient(closeX, y + 4, closeX, y + 4 + btnSize);
-  closeGrad.addColorStop(0, '#e06c52');
-  closeGrad.addColorStop(1, '#c93b1d');
+  closeGrad.addColorStop(0, pal.closeBtnTop);
+  closeGrad.addColorStop(1, pal.closeBtnBottom);
   ctx.fillStyle = closeGrad;
   ctx.fillRect(closeX, y + 4, btnSize, btnSize);
   ctx.strokeStyle = '#ffffff';
   ctx.lineWidth = 1;
   ctx.strokeRect(closeX, y + 4, btnSize, btnSize);
 
-  // Crisp Close 'X' vector
   ctx.strokeStyle = '#ffffff';
   ctx.lineWidth = 1.8;
   ctx.beginPath();
@@ -292,17 +312,15 @@ function drawTitlebarButtonsCanvas(
 
   if (showMinMax) {
     const maxGrad = ctx.createLinearGradient(maxX, y + 4, maxX, y + 4 + btnSize);
-    maxGrad.addColorStop(0, '#3884ea');
-    maxGrad.addColorStop(1, '#1e52bc');
+    maxGrad.addColorStop(0, pal.minMaxBtnTop);
+    maxGrad.addColorStop(1, pal.minMaxBtnBottom);
 
-    // Maximize Button
     ctx.fillStyle = maxGrad;
     ctx.fillRect(maxX, y + 4, btnSize, btnSize);
     ctx.strokeStyle = '#ffffff';
     ctx.lineWidth = 1;
     ctx.strokeRect(maxX, y + 4, btnSize, btnSize);
 
-    // Maximize square outline vector
     ctx.strokeStyle = '#ffffff';
     ctx.lineWidth = 1.2;
     ctx.strokeRect(maxX + 4.5, y + 4 + 4.5, btnSize - 9, btnSize - 9);
@@ -312,14 +330,12 @@ function drawTitlebarButtonsCanvas(
     ctx.lineTo(maxX + btnSize - 4.5, y + 4 + 6);
     ctx.stroke();
 
-    // Minimize Button
     ctx.fillStyle = maxGrad;
     ctx.fillRect(minX, y + 4, btnSize, btnSize);
     ctx.strokeStyle = '#ffffff';
     ctx.lineWidth = 1;
     ctx.strokeRect(minX, y + 4, btnSize, btnSize);
 
-    // Minimize dash vector
     ctx.strokeStyle = '#ffffff';
     ctx.lineWidth = 2;
     ctx.beginPath();
@@ -329,34 +345,82 @@ function drawTitlebarButtonsCanvas(
   }
 }
 
-// Draw a single frame of the entire Windows XP composition onto a 2D canvas
+function drawRetroTitlebar(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  titleH: number,
+  title: string,
+  iconKey: string,
+  pal: RetroThemePalette,
+  isActive = true,
+  showMinMax = true
+) {
+  const titleGrad = ctx.createLinearGradient(x, y, x, y + titleH);
+  if (isActive) {
+    titleGrad.addColorStop(0, pal.titleActiveTop);
+    titleGrad.addColorStop(0.18, pal.titleActiveMid);
+    titleGrad.addColorStop(0.6, pal.titleActiveTop);
+    titleGrad.addColorStop(1, pal.titleActiveBottom);
+  } else {
+    titleGrad.addColorStop(0, pal.titleInactiveTop);
+    titleGrad.addColorStop(1, pal.titleInactiveBottom);
+  }
+  ctx.fillStyle = titleGrad;
+  ctx.fillRect(x, y, w, titleH);
+
+  const iconSrc = XP_ICON_PATHS[iconKey] || XP_ICON_PATHS['my-computer'];
+  const iconImg = iconSrc ? imageCache.get(iconSrc) : null;
+  if (iconImg && iconImg.complete && iconImg.naturalWidth > 0) {
+    ctx.drawImage(iconImg, x + 6, y + (titleH - 16) / 2, 16, 16);
+  }
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x + 24, y, Math.max(20, w - (showMinMax ? 96 : 52)), titleH);
+  ctx.clip();
+  ctx.font = 'bold 12px Tahoma, sans-serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = pal.titleTextShadow;
+  ctx.fillText(title, x + 27, y + titleH / 2 + 1);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText(title, x + 26, y + titleH / 2);
+  ctx.restore();
+  ctx.textBaseline = 'alphabetic';
+
+  drawTitlebarButtonsCanvas(ctx, x, y, w, pal, Math.min(20, titleH - 8), showMinMax);
+}
+
+/**
+ * Draw a single frame of the entire RetroCut composition onto a 2D canvas.
+ */
 export function renderCompositionFrame(
   ctx: CanvasRenderingContext2D,
   elements: CanvasElement[],
   time: number,
   canvasW: number,
-  canvasH: number
+  canvasH: number,
+  options: RenderFrameOptions = {}
 ) {
-  // Clear frame
+  const pal = getThemePalette(options.theme);
+
   ctx.fillStyle = '#000000';
   ctx.fillRect(0, 0, canvasW, canvasH);
 
-  // Filter elements active at the given time with continuous boundary protection
   let visibleElements = elements
     .filter((el) => {
-      // Ensure background wallpaper and taskbar stay visible across video
       if (el.type === 'wallpaper' && el.startTime === 0) {
         return el.visible && time >= 0;
       }
       if (el.type === 'taskbar' && el.startTime === 0) {
         return el.visible && time >= 0;
       }
-      // Inclusive clip boundary check with small tolerance to prevent single-frame black flashes
-      return el.visible && time >= (el.startTime - 0.001) && time <= (el.startTime + el.duration + 0.001);
+      return el.visible && time >= el.startTime - 0.001 && time <= el.startTime + el.duration + 0.001;
     })
     .sort((a, b) => a.zIndex - b.zIndex);
 
-  // If multiple cursor layers are active at the same time, keep only top active cursor to avoid duplicate overlapping ghosts
   const activeCursors = visibleElements.filter((el) => el.type === 'cursor');
   if (activeCursors.length > 1) {
     const topCursor = activeCursors[activeCursors.length - 1];
@@ -364,9 +428,6 @@ export function renderCompositionFrame(
   }
 
   visibleElements.forEach((el) => {
-    // Transitioned props (entrance/exit presets on top of keyframes) drive
-    // geometry everywhere. Assistant opacity is applied inside drawAssistant
-    // (base here) so the fade is counted exactly once, matching the preview.
     const base = getAnimatedElementProps(el, time);
     const full = getTransitionedElementProps(el, time);
     const anim = el.type === 'assistant' ? { ...full, opacity: base.opacity } : full;
@@ -378,7 +439,6 @@ export function renderCompositionFrame(
     const w = (anim.width / 100) * canvasW;
     const h = (anim.height / 100) * canvasH;
 
-    // Apply smooth rotation around element center
     if (anim.rotation) {
       const cx = x + w / 2;
       const cy = y + h / 2;
@@ -392,13 +452,13 @@ export function renderCompositionFrame(
         drawWallpaper(ctx, el as WallpaperElement, x, y, w, h);
         break;
       case 'xp-window':
-        drawXpWindow(ctx, el as XpWindowElement, x, y, w, h);
+        drawXpWindow(ctx, el as XpWindowElement, time, x, y, w, h, pal);
         break;
       case 'image-viewer':
-        drawImageViewer(ctx, el as ImageViewerElement, x, y, w, h);
+        drawImageViewer(ctx, el as ImageViewerElement, x, y, w, h, pal);
         break;
       case 'dialog':
-        drawDialog(ctx, el as DialogElement, x, y, w, h);
+        drawDialog(ctx, el as DialogElement, x, y, w, h, pal);
         break;
       case 'desktop-icon':
         drawDesktopIcon(ctx, el as DesktopIconElement, x, y, w, h);
@@ -407,25 +467,115 @@ export function renderCompositionFrame(
         drawTextOverlay(ctx, el as TextElement, x, y, w, h);
         break;
       case 'cursor':
-        drawCursor(ctx, el as CursorElement, x, y, w, h);
+        drawCursor(ctx, el as CursorElement, time, x, y, w, h);
         break;
       case 'taskbar':
-        drawTaskbar(ctx, x, y, w, h);
+        drawTaskbar(ctx, el as TaskbarElement, x, y, w, h, pal);
         break;
       case 'assistant':
         drawAssistant(ctx, el as AssistantElement, time, x, y, w, h);
         break;
       case 'video':
-        drawVideo(ctx, el as VideoElement, time, x, y, w, h);
+        drawVideo(ctx, el as VideoElement, time, x, y, w, h, pal);
         break;
-      // Audio clips are sound-only (mixed into the export, played live in preview).
+      case 'bsod':
+        drawBsod(ctx, el as BsodElement, time, x, y, w, h);
+        break;
+      case 'progress-dialog':
+        drawProgressDialog(ctx, el as ProgressDialogElement, time, x, y, w, h, pal);
+        break;
+      case 'terminal':
+        drawTerminal(ctx, el as TerminalElement, time, x, y, w, h, pal);
+        break;
+      case 'messenger':
+        drawMessenger(ctx, el as MessengerElement, time, x, y, w, h, pal);
+        break;
+      case 'error-cascade':
+        drawErrorCascade(ctx, el as ErrorCascadeElement, time, x, y, w, h, pal);
+        break;
     }
 
     ctx.restore();
   });
+
+  // Optional CRT / Retro Post-FX Layer
+  if (options.crtFilter?.enabled) {
+    applyCrtPostFx(ctx, canvasW, canvasH, options.crtFilter, time);
+  }
+
+  // Optional subtle Free-tier corner badge (removed in RetroCut Pro)
+  if (options.showFreeBadge) {
+    ctx.save();
+    const pad = Math.max(10, Math.round(canvasW * 0.012));
+    const badgeW = 148;
+    const badgeH = 24;
+    const bx = canvasW - badgeW - pad;
+    const by = pad;
+    ctx.fillStyle = 'rgba(13, 15, 22, 0.62)';
+    drawRoundedRectPath(ctx, bx, by, badgeW, badgeH, 5);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.font = '600 11px Tahoma, sans-serif';
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('Made with RetroCut', bx + badgeW / 2, by + badgeH / 2 + 0.5);
+    ctx.restore();
+  }
 }
 
-// 10. Draw Video Clip frame (pooled <video>, driven by callers)
+function applyCrtPostFx(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  crt: CrtFilterSettings,
+  time: number
+) {
+  ctx.save();
+
+  // 1. Scanlines
+  if (crt.scanlines > 0.01) {
+    ctx.fillStyle = `rgba(0, 0, 0, ${(crt.scanlines * 0.35).toFixed(3)})`;
+    const step = Math.max(2, Math.round(h / 240));
+    for (let y = 0; y < h; y += step * 2) {
+      ctx.fillRect(0, y, w, step);
+    }
+  }
+
+  // 2. Subtle Chromatic Fringe
+  if (crt.chromaticAberration > 0.01) {
+    const a = crt.chromaticAberration * 0.1;
+    ctx.globalCompositeOperation = 'screen';
+    ctx.fillStyle = `rgba(255, 40, 60, ${a.toFixed(3)})`;
+    ctx.fillRect(0, 0, 4, h);
+    ctx.fillStyle = `rgba(40, 210, 255, ${a.toFixed(3)})`;
+    ctx.fillRect(w - 4, 0, 4, h);
+    ctx.globalCompositeOperation = 'source-over';
+  }
+
+  // 3. Subtle deterministic analog flicker/noise bars
+  if (crt.noise > 0.01) {
+    const seed = Math.floor(time * 30);
+    const barY = ((seed * 137) % h);
+    ctx.fillStyle = `rgba(255, 255, 255, ${(crt.noise * 0.06).toFixed(3)})`;
+    ctx.fillRect(0, barY, w, 3);
+  }
+
+  // 4. CRT Vignette
+  if (crt.vignette > 0.01) {
+    const rad = Math.max(w, h) * 0.72;
+    const grad = ctx.createRadialGradient(w / 2, h / 2, rad * 0.38, w / 2, h / 2, rad);
+    grad.addColorStop(0, 'rgba(0, 0, 0, 0)');
+    grad.addColorStop(1, `rgba(0, 0, 0, ${(crt.vignette * 0.65).toFixed(3)})`);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, w, h);
+  }
+
+  ctx.restore();
+}
+
 function drawVideo(
   ctx: CanvasRenderingContext2D,
   el: VideoElement,
@@ -433,71 +583,75 @@ function drawVideo(
   x: number,
   y: number,
   w: number,
-  h: number
+  h: number,
+  pal: RetroThemePalette
 ) {
   if (w <= 0 || h <= 0) return;
-  const v = getVideoElement(el);
-  // Letterbox backdrop so contain-fit never shows transparency.
-  ctx.fillStyle = '#000000';
-  ctx.fillRect(x, y, w, h);
-  if (!v || v.readyState < 2 || v.videoWidth <= 0 || v.videoHeight <= 0) {
-    // Source missing (e.g. dead blob URL after project reload): slate + label.
-    ctx.fillStyle = '#1c2530';
+  let vx = x;
+  let vy = y;
+  let vwBox = w;
+  let vhBox = h;
+
+  if (el.windowFramed) {
+    const titleH = 28;
+    ctx.fillStyle = 'rgba(0,0,0,0.4)';
+    ctx.fillRect(x + 4, y + 4, w, h);
+    ctx.fillStyle = pal.windowBg;
     ctx.fillRect(x, y, w, h);
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = pal.borderColor;
+    ctx.strokeRect(x, y, w, h);
+    drawRetroTitlebar(ctx, x, y, w, titleH, el.windowTitle || el.name || 'Retro Media Player', 'media-player', pal, true, true);
+    vx = x + 3;
+    vy = y + titleH;
+    vwBox = Math.max(1, w - 6);
+    vhBox = Math.max(1, h - titleH - 3);
+  }
+
+  const v = getVideoElement(el);
+  ctx.fillStyle = '#000000';
+  ctx.fillRect(vx, vy, vwBox, vhBox);
+  if (!v || v.readyState < 2 || v.videoWidth <= 0 || v.videoHeight <= 0) {
+    ctx.fillStyle = '#1c2530';
+    ctx.fillRect(vx, vy, vwBox, vhBox);
     ctx.strokeStyle = '#3b82f6';
     ctx.lineWidth = 2;
-    ctx.strokeRect(x + 1, y + 1, w - 2, h - 2);
+    ctx.strokeRect(vx + 1, vy + 1, vwBox - 2, vhBox - 2);
     ctx.fillStyle = '#9fb3c8';
     ctx.font = '12px Tahoma, sans-serif';
     ctx.textAlign = 'center';
-    const label = el.videoSrc && el.videoSrc.startsWith('blob:')
-      ? 'Video source unlinked — relink the file'
-      : 'Video unavailable';
-    ctx.fillText(label, x + w / 2, y + h / 2);
+    ctx.fillText('Video clip', vx + vwBox / 2, vy + vhBox / 2);
     return;
   }
-  // Keep playback roughly glued to the timeline when callers seek per frame;
-  // live playback otherwise just draws the current frame.
-  const rel = Math.max(0, time - el.startTime);
+
+  const rel = Math.max(0, time - el.startTime) + (el.mediaOffset || 0);
   if (v.paused && v.readyState >= 2) {
-    const target = v.loop ? rel % Math.max(0.1, el.duration) : rel;
     const srcDur = isFinite(v.duration) && v.duration > 0 ? v.duration : el.duration;
-    const want = !v.loop && srcDur > 0 ? Math.min(target, Math.max(0, srcDur - 0.05)) : target;
-    if (Math.abs(v.currentTime - want) > 0.25) {
-      try { v.currentTime = Math.max(0, want); } catch {}
+    const target = v.loop && srcDur > 0 ? rel % srcDur : Math.min(rel, Math.max(0, srcDur - 0.05));
+    if (Math.abs(v.currentTime - target) > 0.25) {
+      try { v.currentTime = Math.max(0, target); } catch {}
     }
   }
+
   const fit = el.fitMode || 'contain';
   const vw = v.videoWidth;
   const vh = v.videoHeight;
-  let dw = w;
-  let dh = h;
-  let dx = x;
-  let dy = y;
-  if (fit === 'cover') {
-    const s = Math.max(w / vw, h / vh);
-    dw = vw * s; dh = vh * s;
-    dx = x + (w - dw) / 2; dy = y + (h - dh) / 2;
-  } else {
-    const s = Math.min(w / vw, h / vh);
-    dw = vw * s; dh = vh * s;
-    dx = x + (w - dw) / 2; dy = y + (h - dh) / 2;
-  }
+  const s = fit === 'cover' ? Math.max(vwBox / vw, vhBox / vh) : Math.min(vwBox / vw, vhBox / vh);
+  const dw = vw * s;
+  const dh = vh * s;
+  const dx = vx + (vwBox - dw) / 2;
+  const dy = vy + (vhBox - dh) / 2;
+
   ctx.save();
   ctx.beginPath();
-  ctx.rect(x, y, w, h);
+  ctx.rect(vx, vy, vwBox, vhBox);
   ctx.clip();
-  ctx.fillStyle = '#000000';
-  ctx.fillRect(x, y, w, h);
   try {
     ctx.drawImage(v, dx, dy, dw, dh);
-  } catch {
-    // Tainted/empty frame — slate already painted behind.
-  }
+  } catch {}
   ctx.restore();
 }
 
-// 1. Draw Wallpaper
 function drawWallpaper(
   ctx: CanvasRenderingContext2D,
   el: WallpaperElement,
@@ -508,124 +662,138 @@ function drawWallpaper(
 ) {
   const img = imageCache.get(el.imageSrc);
   if (img && img.complete && img.naturalWidth > 0) {
-    ctx.drawImage(img, x, y, w, h);
+    // Cover-fit wallpaper cleanly for any aspect ratio (16:9, 9:16, 4:3, 1:1)
+    const s = Math.max(w / img.naturalWidth, h / img.naturalHeight);
+    const dw = img.naturalWidth * s;
+    const dh = img.naturalHeight * s;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(x, y, w, h);
+    ctx.clip();
+    ctx.drawImage(img, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh);
+    ctx.restore();
   } else {
-    // Classic Bliss gradient fallback
     const grad = ctx.createLinearGradient(x, y, x, y + h);
-    grad.addColorStop(0, '#3a6ea5');
-    grad.addColorStop(0.5, '#78b0e8');
-    grad.addColorStop(0.7, '#4c9a2a');
-    grad.addColorStop(1, '#2d7a18');
+    grad.addColorStop(0, '#1e6ec7');
+    grad.addColorStop(0.52, '#78c2f2');
+    grad.addColorStop(0.65, '#4da32a');
+    grad.addColorStop(1, '#266d14');
     ctx.fillStyle = grad;
     ctx.fillRect(x, y, w, h);
   }
 
-  // Draw optional desktop icons
   if (el.showDesktopIcons !== false) {
-    const defaultIcons = [
-      { label: 'My Computer', type: 'my-computer', x: x + 20, y: y + 20 },
-      { label: 'My Documents', type: 'my-documents', x: x + 20, y: y + 95 },
-      { label: 'Recycle Bin', type: 'recycle-bin', x: x + 20, y: y + 170 },
-      { label: 'Internet Explorer', type: 'internet', x: x + 20, y: y + 245 },
-    ];
+    const icons = el.desktopIcons && el.desktopIcons.length > 0
+      ? el.desktopIcons
+      : [
+          { id: 'icon-comp', label: 'My Computer', iconType: 'my-computer', x: 2, y: 3 },
+          { id: 'icon-doc', label: 'My Documents', iconType: 'my-documents', x: 2, y: 15 },
+          { id: 'icon-bin', label: 'Recycle Bin', iconType: 'recycle-bin', x: 2, y: 27 },
+          { id: 'icon-ie', label: 'Retro Browser', iconType: 'internet', x: 2, y: 39 },
+        ];
 
-    defaultIcons.forEach((item) => {
-      const iconPath = XP_ICON_PATHS[item.type];
+    icons.forEach((item) => {
+      const ix = x + (item.x / 100) * w;
+      const iy = y + (item.y / 100) * h;
+      const iconPath = XP_ICON_PATHS[item.iconType] || XP_ICON_PATHS['folder'];
       const iconImg = iconPath ? imageCache.get(iconPath) : null;
       if (iconImg && iconImg.complete && iconImg.naturalWidth > 0) {
-        ctx.drawImage(iconImg, item.x + 9, item.y, 32, 32);
-      } else {
-        ctx.font = '26px sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillText('📁', item.x + 25, item.y + 24);
+        ctx.drawImage(iconImg, ix + 16, iy, 32, 32);
       }
-
       ctx.font = '11px Tahoma, sans-serif';
-      ctx.fillStyle = '#000000';
       ctx.textAlign = 'center';
-      ctx.fillText(item.label, item.x + 26, item.y + 45);
+      ctx.fillStyle = '#000000';
+      ctx.fillText(item.label, ix + 33, iy + 46);
       ctx.fillStyle = '#ffffff';
-      ctx.fillText(item.label, item.x + 25, item.y + 44);
+      ctx.fillText(item.label, ix + 32, iy + 45);
     });
   }
 }
 
-// 2. Draw XP Application Window
 function drawXpWindow(
   ctx: CanvasRenderingContext2D,
   el: XpWindowElement,
+  time: number,
   x: number,
   y: number,
   w: number,
-  h: number
+  h: number,
+  pal: RetroThemePalette
 ) {
   const titleH = 28;
-  const isError = el.windowType === 'error';
+  const isError = el.windowType === 'error' || el.windowType === 'message-box';
 
-  // Window Shadow
   ctx.fillStyle = 'rgba(0, 0, 0, 0.4)';
   ctx.fillRect(x + 4, y + 4, w, h);
 
-  // Outer Window Border (#0055EA)
-  ctx.fillStyle = '#ECE9D8';
+  ctx.fillStyle = pal.windowBg;
   ctx.fillRect(x, y, w, h);
   ctx.lineWidth = 3;
-  ctx.strokeStyle = '#0055EA';
+  ctx.strokeStyle = pal.borderColor;
   ctx.strokeRect(x, y, w, h);
 
-  // Luna Blue Titlebar
-  const titleGrad = ctx.createLinearGradient(x, y, x, y + titleH);
-  if (el.isActive !== false) {
-    titleGrad.addColorStop(0, '#0058EE');
-    titleGrad.addColorStop(0.15, '#3593FF');
-    titleGrad.addColorStop(0.6, '#0055EA');
-    titleGrad.addColorStop(1, '#0045D0');
-  } else {
-    titleGrad.addColorStop(0, '#7697C6');
-    titleGrad.addColorStop(0.5, '#7A9BC8');
-    titleGrad.addColorStop(1, '#688BB9');
-  }
-  ctx.fillStyle = titleGrad;
-  ctx.fillRect(x, y, w, titleH);
+  const iconKey =
+    el.windowType === 'notepad'
+      ? 'notepad'
+      : el.windowType === 'paint'
+      ? 'paint'
+      : el.windowType === 'cdplayer'
+      ? 'media-player'
+      : el.windowType === 'browser'
+      ? 'internet'
+      : isError
+      ? 'error'
+      : 'my-computer';
 
-  // Window Title Text
   const windowTitle = formatFriendlyTitle(el.title || el.name);
-  ctx.font = 'bold 12px Tahoma, sans-serif';
-  ctx.fillStyle = '#0f3b82';
-  ctx.textAlign = 'left';
-  ctx.fillText(windowTitle, x + 25, y + 19);
-  ctx.fillStyle = '#ffffff';
-  ctx.fillText(windowTitle, x + 24, y + 18);
+  drawRetroTitlebar(ctx, x, y, w, titleH, windowTitle, iconKey, pal, el.isActive !== false, !isError);
 
-  // Window Icon
-  ctx.font = '12px sans-serif';
-  ctx.fillText(isError ? '❌' : '🗔', x + 6, y + 19);
-
-  // Window Buttons (Minimize, Maximize, Close) with clean vector symbols
-  drawTitlebarButtonsCanvas(ctx, x, y, w, 20, !isError);
-
-  // Menu bar (if enabled)
   let contentY = y + titleH;
   if (el.hasMenuBar && !isError) {
     const menuH = 22;
-    ctx.fillStyle = '#ECE9D8';
-    ctx.fillRect(x, contentY, w, menuH);
-    ctx.strokeStyle = '#D5D2C2';
+    ctx.fillStyle = pal.windowBg;
+    ctx.fillRect(x + 2, contentY, w - 4, menuH);
+    ctx.strokeStyle = pal.menuDivider;
+    ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.moveTo(x, contentY + menuH);
-    ctx.lineTo(x + w, contentY + menuH);
+    ctx.moveTo(x + 2, contentY + menuH);
+    ctx.lineTo(x + w - 2, contentY + menuH);
     ctx.stroke();
+
+    const menus =
+      el.menuItems ||
+      (el.windowType === 'notepad'
+        ? ['File', 'Edit', 'Format', 'View', 'Help']
+        : el.windowType === 'browser'
+        ? ['File', 'Edit', 'View', 'Favorites', 'Tools', 'Help']
+        : ['File', 'Edit', 'View', 'Image', 'Options', 'Help']);
 
     ctx.font = '11px Tahoma, sans-serif';
     ctx.fillStyle = '#000000';
     ctx.textAlign = 'left';
-    ctx.fillText('File    Edit    View    Image    Options    Help', x + 8, contentY + 15);
+    ctx.fillText(menus.join('    '), x + 10, contentY + 15);
     contentY += menuH;
   }
 
-  // Window Content Area
-  const statusH = (el.hasStatusBar && !isError) ? 20 : 0;
-  const contentH = y + h - contentY - statusH;
+  if (el.windowType === 'browser') {
+    const urlH = 24;
+    ctx.fillStyle = pal.windowBg;
+    ctx.fillRect(x + 2, contentY, w - 4, urlH);
+    ctx.font = '10px Tahoma, sans-serif';
+    ctx.fillStyle = '#444';
+    ctx.textAlign = 'left';
+    ctx.fillText('Address', x + 8, contentY + 15);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(x + 54, contentY + 3, Math.max(40, w - 92), urlH - 6);
+    ctx.strokeStyle = '#7f9db9';
+    ctx.strokeRect(x + 54, contentY + 3, Math.max(40, w - 92), urlH - 6);
+    ctx.fillStyle = '#000000';
+    ctx.fillText(el.urlBarText || 'http://www.retrocut-studio.net/welcome.html', x + 60, contentY + 15);
+    contentY += urlH;
+  }
+
+  const statusH = el.hasStatusBar && !isError ? 20 : 0;
+  const contentH = Math.max(10, y + h - contentY - statusH - 2);
 
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(x + 2, contentY, w - 4, contentH);
@@ -636,258 +804,199 @@ function drawXpWindow(
       const cw = w - 4;
       const ch = contentH;
       const fit = el.fitMode || 'contain';
-      if (fit === 'cover') {
-        const scale = Math.max(cw / img.naturalWidth, ch / img.naturalHeight);
-        const dw = img.naturalWidth * scale;
-        const dh = img.naturalHeight * scale;
-        ctx.save();
-        ctx.beginPath();
-        ctx.rect(x + 2, contentY, cw, ch);
-        ctx.clip();
-        ctx.drawImage(img, x + 2 + (cw - dw) / 2, contentY + (ch - dh) / 2, dw, dh);
-        ctx.restore();
-      } else {
-        // contain (preserve aspect ratio by default)
-        const scale = Math.min(cw / img.naturalWidth, ch / img.naturalHeight);
-        const dw = img.naturalWidth * scale;
-        const dh = img.naturalHeight * scale;
-        ctx.drawImage(img, x + 2 + (cw - dw) / 2, contentY + (ch - dh) / 2, dw, dh);
-      }
+      const scale = fit === 'cover' ? Math.max(cw / img.naturalWidth, ch / img.naturalHeight) : Math.min(cw / img.naturalWidth, ch / img.naturalHeight);
+      const dw = img.naturalWidth * scale;
+      const dh = img.naturalHeight * scale;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(x + 2, contentY, cw, ch);
+      ctx.clip();
+      ctx.drawImage(img, x + 2 + (cw - dw) / 2, contentY + (ch - dh) / 2, dw, dh);
+      ctx.restore();
     }
+  } else {
+    // Render live text content (with optional typewriter animation)
+    const relTime = Math.max(0, time - el.startTime);
+    const raw = el.contentText || el.title || '';
+    const text = el.typewriterEffect
+      ? raw.slice(0, Math.max(0, Math.floor(relTime * (el.typewriterSpeed || 24))))
+      : raw;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(x + 4, contentY + 4, w - 8, contentH - 8);
+    ctx.clip();
+    ctx.font = el.windowType === 'notepad' ? '12px "Lucida Console", monospace' : '12px Tahoma, sans-serif';
+    ctx.fillStyle = '#111111';
+    ctx.textAlign = 'left';
+    drawMultilineText(ctx, text, x + 12, contentY + 20, w - 24, 17);
+    ctx.restore();
   }
 
-  // Status Bar (if enabled)
   if (statusH > 0) {
-    const statY = y + h - statusH;
-    ctx.fillStyle = '#ECE9D8';
-    ctx.fillRect(x, statY, w, statusH);
-    ctx.strokeStyle = '#D5D2C2';
-    ctx.strokeRect(x, statY, w, statusH);
+    const statY = y + h - statusH - 1;
+    ctx.fillStyle = pal.windowBg;
+    ctx.fillRect(x + 2, statY, w - 4, statusH);
+    ctx.strokeStyle = pal.menuDivider;
+    ctx.strokeRect(x + 2, statY, w - 4, statusH);
     ctx.font = '10px Tahoma, sans-serif';
-    ctx.fillStyle = '#444444';
-    ctx.fillText(el.statusText || 'Ready', x + 6, statY + 14);
+    ctx.fillStyle = pal.statusText;
+    ctx.textAlign = 'left';
+    ctx.fillText(el.statusText || 'Ready', x + 8, statY + 14);
   }
 }
 
-// 3. Draw Windows Picture and Fax Viewer
 function drawImageViewer(
   ctx: CanvasRenderingContext2D,
   el: ImageViewerElement,
   x: number,
   y: number,
   w: number,
-  h: number
+  h: number,
+  pal: RetroThemePalette
 ) {
   const titleH = 28;
-  const toolbarH = 36;
+  const toolbarH = 34;
   const statusH = 20;
 
-  // Window Shadow & Chrome
   ctx.fillStyle = 'rgba(0, 0, 0, 0.4)';
   ctx.fillRect(x + 4, y + 4, w, h);
 
-  ctx.fillStyle = '#ECE9D8';
+  ctx.fillStyle = pal.windowBg;
   ctx.fillRect(x, y, w, h);
   ctx.lineWidth = 3;
-  ctx.strokeStyle = '#0055EA';
+  ctx.strokeStyle = pal.borderColor;
   ctx.strokeRect(x, y, w, h);
 
-  // Titlebar
-  const titleGrad = ctx.createLinearGradient(x, y, x, y + titleH);
-  titleGrad.addColorStop(0, '#0058EE');
-  titleGrad.addColorStop(0.6, '#0055EA');
-  titleGrad.addColorStop(1, '#0045D0');
-  ctx.fillStyle = titleGrad;
-  ctx.fillRect(x, y, w, titleH);
+  const rawTitle = el.title || `${el.imageName || 'image.jpg'} - Retro Picture Viewer`;
+  drawRetroTitlebar(ctx, x, y, w, titleH, formatFriendlyTitle(rawTitle), 'paint', pal, el.isActive !== false, true);
 
-  ctx.font = 'bold 12px Tahoma, sans-serif';
-  ctx.fillStyle = '#ffffff';
-  ctx.textAlign = 'left';
-  const rawTitle = el.title || `${el.imageName || 'image.jpg'} - Windows Picture and Fax Viewer`;
-  ctx.fillText(formatFriendlyTitle(rawTitle), x + 24, y + 18);
-  ctx.font = '12px sans-serif';
-  ctx.fillText('🖼️', x + 6, y + 18);
-
-  // Close / Max / Min buttons with clean vector symbols
-  drawTitlebarButtonsCanvas(ctx, x, y, w, 20, true);
-
-  // Viewport Mat (#7B92B2)
   const viewY = y + titleH;
-  const viewH = h - titleH - toolbarH - statusH;
+  const viewH = Math.max(20, h - titleH - toolbarH - statusH);
   ctx.fillStyle = '#7B92B2';
   ctx.fillRect(x + 3, viewY, w - 6, viewH);
 
-  // Draw Image centered
   const img = imageCache.get(el.imageSrc);
   if (img && img.complete && img.naturalWidth > 0) {
     ctx.save();
     ctx.beginPath();
     ctx.rect(x + 3, viewY, w - 6, viewH);
     ctx.clip();
-
     const zoom = el.zoomLevel || 1;
-    const rot = (el.rotation || 0) * (Math.PI / 180);
-    const cx = x + w / 2;
-    const cy = viewY + viewH / 2;
-
-    ctx.translate(cx, cy);
+    const rot = ((el.rotation || 0) * Math.PI) / 180;
+    ctx.translate(x + w / 2, viewY + viewH / 2);
     ctx.rotate(rot);
     ctx.scale(zoom, zoom);
-
-    // Compute scaled dimensions preserving aspect ratio
     const fit = el.fitMode || 'contain';
     let scale = Math.min((w * 0.85) / img.naturalWidth, (viewH * 0.85) / img.naturalHeight);
-    if (fit === 'cover') {
-      scale = Math.max((w - 6) / img.naturalWidth, viewH / img.naturalHeight);
-    } else if (fit === 'none') {
-      scale = 1;
-    }
+    if (fit === 'cover') scale = Math.max((w - 6) / img.naturalWidth, viewH / img.naturalHeight);
+    else if (fit === 'none') scale = 1;
     const dw = img.naturalWidth * scale;
     const dh = img.naturalHeight * scale;
-
     ctx.drawImage(img, -dw / 2, -dh / 2, dw, dh);
     ctx.restore();
   }
 
-  // Bottom XP Picture Toolbar
-  const toolY = y + titleH + viewH;
+  const toolY = viewY + viewH;
   const toolGrad = ctx.createLinearGradient(x, toolY, x, toolY + toolbarH);
   toolGrad.addColorStop(0, '#F0EFE6');
   toolGrad.addColorStop(1, '#D8D4BF');
   ctx.fillStyle = toolGrad;
   ctx.fillRect(x + 2, toolY, w - 4, toolbarH);
 
-  // Draw toolbar buttons
-  const tools = ['🔍+', '🔍-', '🖵', '1:1', '▶', '⟳', '⟲', '🗑', '🖶', '💾'];
-  ctx.font = '12px sans-serif';
-  ctx.fillStyle = '#333333';
+  const tools = ['+', '-', 'FIT', '1:1', 'PLAY', 'ROT'];
+  ctx.font = 'bold 10px Tahoma, sans-serif';
+  ctx.fillStyle = '#222222';
   ctx.textAlign = 'center';
-  const btnStep = Math.min(32, (w - 20) / tools.length);
+  const btnStep = Math.min(44, (w - 20) / tools.length);
   const startBtnX = x + w / 2 - (tools.length * btnStep) / 2 + btnStep / 2;
-
   tools.forEach((sym, i) => {
-    ctx.fillText(sym, startBtnX + i * btnStep, toolY + 22);
+    const bx = startBtnX + i * btnStep - 16;
+    ctx.fillStyle = '#f8f7f1';
+    ctx.fillRect(bx, toolY + 7, 32, 20);
+    ctx.strokeStyle = '#aba695';
+    ctx.strokeRect(bx, toolY + 7, 32, 20);
+    ctx.fillStyle = '#222222';
+    ctx.fillText(sym, startBtnX + i * btnStep, toolY + 21);
   });
 
-  // Status Bar
   const statY = toolY + toolbarH;
-  ctx.fillStyle = '#ECE9D8';
+  ctx.fillStyle = pal.windowBg;
   ctx.fillRect(x + 2, statY, w - 4, statusH);
   ctx.font = '10px Tahoma, sans-serif';
-  ctx.fillStyle = '#444444';
+  ctx.fillStyle = pal.statusText;
   ctx.textAlign = 'left';
-  ctx.fillText(formatFriendlyTitle(el.imageName || 'image.jpg'), x + 6, statY + 14);
+  ctx.fillText(formatFriendlyTitle(el.imageName || 'image.jpg'), x + 8, statY + 14);
 }
 
-// 4. Draw Error / Alert Dialog
 function drawDialog(
   ctx: CanvasRenderingContext2D,
   el: DialogElement,
   x: number,
   y: number,
   w: number,
-  h: number
+  h: number,
+  pal: RetroThemePalette
 ) {
   const titleH = 26;
-
   ctx.fillStyle = 'rgba(0, 0, 0, 0.4)';
   ctx.fillRect(x + 4, y + 4, w, h);
 
-  ctx.fillStyle = '#ECE9D8';
+  ctx.fillStyle = pal.windowBg;
   ctx.fillRect(x, y, w, h);
   ctx.lineWidth = 3;
-  ctx.strokeStyle = '#0055EA';
+  ctx.strokeStyle = pal.borderColor;
   ctx.strokeRect(x, y, w, h);
 
-  // Title bar
-  const titleGrad = ctx.createLinearGradient(x, y, x, y + titleH);
-  titleGrad.addColorStop(0, '#0058EE');
-  titleGrad.addColorStop(1, '#0045D0');
-  ctx.fillStyle = titleGrad;
-  ctx.fillRect(x, y, w, titleH);
+  drawRetroTitlebar(ctx, x, y, w, titleH, el.dialogTitle || 'System Alert', el.iconType || 'error', pal, true, false);
 
-  ctx.font = 'bold 11px Tahoma, sans-serif';
-  ctx.fillStyle = '#ffffff';
-  ctx.textAlign = 'left';
-  ctx.fillText(el.dialogTitle || 'System Alert', x + 20, y + 17);
-
-  // Close Button with clean vector symbol
-  drawTitlebarButtonsCanvas(ctx, x, y, w, 18, false);
-
-  // Dialog Content Body
-  const iconX = x + 20;
-  const iconY = y + titleH + 20;
-
-  // Render Dialog Icon: authentic PNG first, vector fallback
+  const iconX = x + 18;
+  const iconY = y + titleH + 18;
   const dialogIconPath = XP_ICON_PATHS[el.iconType] || XP_ICON_PATHS['error'];
   const dialogImg = dialogIconPath ? imageCache.get(dialogIconPath) : null;
-
   if (dialogImg && dialogImg.complete && dialogImg.naturalWidth > 0) {
     ctx.drawImage(dialogImg, iconX, iconY, 32, 32);
-  } else if (el.iconType === 'warning') {
-    ctx.font = '28px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText('⚠️', iconX + 16, iconY + 24);
-  } else if (el.iconType === 'info') {
-    ctx.beginPath();
-    ctx.arc(iconX + 16, iconY + 16, 16, 0, Math.PI * 2);
-    ctx.fillStyle = '#1d4ed8';
-    ctx.fill();
-    ctx.lineWidth = 2;
-    ctx.strokeStyle = '#ffffff';
-    ctx.stroke();
-
-    ctx.font = 'italic bold 20px Georgia, serif';
-    ctx.fillStyle = '#ffffff';
-    ctx.textAlign = 'center';
-    ctx.fillText('i', iconX + 16, iconY + 23);
-  } else if (el.iconType === 'question') {
-    ctx.font = '28px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText('❓', iconX + 16, iconY + 24);
-  } else {
-    // Critical Error Icon (Red ✕)
-    ctx.beginPath();
-    ctx.arc(iconX + 16, iconY + 16, 16, 0, Math.PI * 2);
-    ctx.fillStyle = '#cc0000';
-    ctx.fill();
-    ctx.lineWidth = 2;
-    ctx.strokeStyle = '#ffffff';
-    ctx.stroke();
-
-    ctx.font = 'bold 18px Arial, sans-serif';
-    ctx.fillStyle = '#ffffff';
-    ctx.textAlign = 'center';
-    ctx.fillText('✕', iconX + 16, iconY + 22);
   }
 
-  // Message text
   ctx.font = '11px Tahoma, sans-serif';
   ctx.fillStyle = '#000000';
   ctx.textAlign = 'left';
-  wrapText(ctx, el.message || 'An error has occurred.', iconX + 44, iconY + 10, w - 80, 15);
+  wrapText(ctx, el.message || 'An error has occurred.', iconX + 44, iconY + 12, Math.max(40, w - 76), 15);
 
-  // [ OK ] Button
-  const btnW = 75;
+  // Full parity button layouts (ok, ok-cancel, yes-no, retry-cancel)
+  const layout = el.buttonLayout || 'ok';
+  const labels =
+    layout === 'ok-cancel'
+      ? ['OK', 'Cancel']
+      : layout === 'yes-no'
+      ? ['Yes', 'No']
+      : layout === 'retry-cancel'
+      ? ['Retry', 'Cancel']
+      : ['OK'];
+
+  const btnW = 74;
   const btnH = 23;
-  const btnBx = x + w / 2 - btnW / 2;
+  const gap = 10;
+  const totalW = labels.length * btnW + (labels.length - 1) * gap;
+  const startX = x + (w - totalW) / 2;
   const btnBy = y + h - btnH - 12;
 
-  const btnGrad = ctx.createLinearGradient(btnBx, btnBy, btnBx, btnBy + btnH);
-  btnGrad.addColorStop(0, '#ffffff');
-  btnGrad.addColorStop(1, '#DEDAC5');
-  ctx.fillStyle = btnGrad;
-  ctx.fillRect(btnBx, btnBy, btnW, btnH);
-  ctx.strokeStyle = '#003c74';
-  ctx.strokeRect(btnBx, btnBy, btnW, btnH);
-
-  ctx.font = '11px Tahoma, sans-serif';
-  ctx.fillStyle = '#000000';
-  ctx.textAlign = 'center';
-  ctx.fillText('OK', btnBx + btnW / 2, btnBy + 15);
+  labels.forEach((label, idx) => {
+    const bx = startX + idx * (btnW + gap);
+    const btnGrad = ctx.createLinearGradient(bx, btnBy, bx, btnBy + btnH);
+    btnGrad.addColorStop(0, '#ffffff');
+    btnGrad.addColorStop(1, '#DEDAC5');
+    ctx.fillStyle = btnGrad;
+    ctx.fillRect(bx, btnBy, btnW, btnH);
+    ctx.strokeStyle = '#003c74';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(bx, btnBy, btnW, btnH);
+    ctx.font = '11px Tahoma, sans-serif';
+    ctx.fillStyle = '#000000';
+    ctx.textAlign = 'center';
+    ctx.fillText(label, bx + btnW / 2, btnBy + 15);
+  });
 }
 
-// 5. Draw Desktop Icon
 function drawDesktopIcon(
   ctx: CanvasRenderingContext2D,
   el: DesktopIconElement,
@@ -898,29 +1007,17 @@ function drawDesktopIcon(
 ) {
   const iconPath = XP_ICON_PATHS[el.iconType] || XP_ICON_PATHS['my-computer'];
   const iconImg = iconPath ? imageCache.get(iconPath) : null;
-
   if (iconImg && iconImg.complete && iconImg.naturalWidth > 0) {
     ctx.drawImage(iconImg, x + w / 2 - 16, y + h / 2 - 20, 32, 32);
-  } else {
-    let iconGlyph = '🖥️';
-    if (el.iconType === 'recycle-bin') iconGlyph = '🗑️';
-    else if (el.iconType === 'folder' || el.iconType === 'my-documents') iconGlyph = '📁';
-    else if (el.iconType === 'internet') iconGlyph = '🌐';
-    else if (el.iconType === 'notepad') iconGlyph = '📝';
-
-    ctx.font = '28px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText(iconGlyph, x + w / 2, y + h / 2 - 2);
   }
-
   ctx.font = '11px Tahoma, sans-serif';
+  ctx.textAlign = 'center';
   ctx.fillStyle = '#000000';
-  ctx.fillText(el.label || 'Item', x + w / 2 + 1, y + h / 2 + 20);
+  ctx.fillText(el.label || 'Item', x + w / 2 + 1, y + h / 2 + 22);
   ctx.fillStyle = '#ffffff';
-  ctx.fillText(el.label || 'Item', x + w / 2, y + h / 2 + 19);
+  ctx.fillText(el.label || 'Item', x + w / 2, y + h / 2 + 21);
 }
 
-// 6. Draw Text Overlay / Balloon
 function drawTextOverlay(
   ctx: CanvasRenderingContext2D,
   el: TextElement,
@@ -930,88 +1027,77 @@ function drawTextOverlay(
   h: number
 ) {
   if (el.balloonStyle) {
-    // XP Notification Balloon
+    drawRoundedRectPath(ctx, x, y, w, h, 5);
     ctx.fillStyle = '#FFFFE1';
-    ctx.fillRect(x, y, w, h);
+    ctx.fill();
     ctx.strokeStyle = '#000000';
     ctx.lineWidth = 1;
-    ctx.strokeRect(x, y, w, h);
+    ctx.stroke();
 
+    const infoImg = imageCache.get(XP_ICON_PATHS['info']);
+    if (infoImg && infoImg.complete && infoImg.naturalWidth > 0) {
+      ctx.drawImage(infoImg, x + 8, y + 6, 14, 14);
+    }
     ctx.font = 'bold 11px Tahoma, sans-serif';
     ctx.fillStyle = '#000000';
     ctx.textAlign = 'left';
-    ctx.fillText(`ℹ️ ${el.balloonTitle || 'Notification'}`, x + 6, y + 15);
+    ctx.fillText(el.balloonTitle || 'Notification', x + 26, y + 17);
 
     ctx.font = `${el.fontSize || 11}px Tahoma, sans-serif`;
-    wrapText(ctx, el.text || '', x + 6, y + 32, w - 12, 14);
+    wrapText(ctx, el.text || '', x + 10, y + 34, Math.max(40, w - 20), 15);
   } else {
     ctx.font = `bold ${el.fontSize || 16}px ${el.fontFamily || 'Tahoma, sans-serif'}`;
-    ctx.fillStyle = '#000000';
     ctx.textAlign = 'left';
-    ctx.fillText(el.text || '', x + 1, y + (el.fontSize || 16) + 1);
+    ctx.fillStyle = '#000000';
+    ctx.fillText(el.text || '', x + 2, y + (el.fontSize || 16) + 2);
     ctx.fillStyle = el.color || '#ffffff';
     ctx.fillText(el.text || '', x, y + (el.fontSize || 16));
   }
 }
 
-// 7. Draw Mouse Cursor
 function drawCursor(
   ctx: CanvasRenderingContext2D,
   el: CursorElement,
+  time: number,
   x: number,
   y: number,
-  _w: number,
-  _h: number
+  w: number,
+  h: number
 ) {
   ctx.save();
   ctx.translate(x, y);
 
+  const relTime = Math.max(0, time - el.startTime);
+  const clicks = el.clickTimestamps || [];
+  let rippleProgress: number | null = null;
+  for (const ct of clicks) {
+    const dt = relTime - ct;
+    if (dt >= 0 && dt <= 0.45) {
+      rippleProgress = dt / 0.45;
+      break;
+    }
+  }
+  const continuousRipple = clicks.length === 0 && el.clickEffect === 'ripple';
+  const activeRipple = rippleProgress !== null ? rippleProgress : continuousRipple ? relTime % 1.0 : null;
+
+  if (activeRipple !== null) {
+    ctx.save();
+    ctx.strokeStyle = '#38bdf8';
+    ctx.globalAlpha *= Math.max(0, 1 - activeRipple);
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(4, 4, 5 + activeRipple * 18, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
   const cursorPath = XP_CURSOR_PATHS[el.cursorType] || XP_CURSOR_PATHS['default'];
   const cursorImg = cursorPath ? imageCache.get(cursorPath) : null;
+  const drawSize = Math.max(20, Math.min(40, Math.min(w, h) || 26));
 
   if (cursorImg && cursorImg.complete && cursorImg.naturalWidth > 0) {
-    ctx.drawImage(cursorImg, 0, 0, 24, 24);
-  } else if (el.cursorType === 'pointer') {
-    // Link Hand
-    ctx.font = '22px sans-serif';
-    ctx.fillText('👆', 0, 18);
-  } else if (el.cursorType === 'hourglass') {
-    // Hourglass
-    ctx.font = '20px sans-serif';
-    ctx.fillText('⌛', 0, 18);
-  } else if (el.cursorType === 'text') {
-    // I-Beam
-    ctx.strokeStyle = '#000000';
-    ctx.lineWidth = 2.5;
-    ctx.beginPath();
-    ctx.moveTo(4, 0); ctx.lineTo(12, 0);
-    ctx.moveTo(8, 0); ctx.lineTo(8, 18);
-    ctx.moveTo(4, 18); ctx.lineTo(12, 18);
-    ctx.stroke();
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    ctx.moveTo(4, 0); ctx.lineTo(12, 0);
-    ctx.moveTo(8, 0); ctx.lineTo(8, 18);
-    ctx.moveTo(4, 18); ctx.lineTo(12, 18);
-    ctx.stroke();
-  } else if (el.cursorType === 'move') {
-    // 4-Way Move Cursor
-    ctx.strokeStyle = '#000000';
-    ctx.fillStyle = '#ffffff';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.moveTo(10, 0); ctx.lineTo(14, 4); ctx.lineTo(11, 4); ctx.lineTo(11, 8);
-    ctx.lineTo(15, 8); ctx.lineTo(15, 5); ctx.lineTo(19, 9); ctx.lineTo(15, 13);
-    ctx.lineTo(15, 10); ctx.lineTo(11, 10); ctx.lineTo(11, 14); ctx.lineTo(14, 14);
-    ctx.lineTo(10, 18); ctx.lineTo(6, 14); ctx.lineTo(9, 14); ctx.lineTo(9, 10);
-    ctx.lineTo(5, 10); ctx.lineTo(5, 13); ctx.lineTo(1, 9); ctx.lineTo(5, 5);
-    ctx.lineTo(5, 8); ctx.lineTo(9, 8); ctx.lineTo(9, 4); ctx.lineTo(6, 4);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
+    ctx.drawImage(cursorImg, 0, 0, drawSize, drawSize);
   } else {
-    // Classic XP Cursor Arrow
     ctx.beginPath();
     ctx.moveTo(0, 0);
     ctx.lineTo(0, 18);
@@ -1021,7 +1107,6 @@ function drawCursor(
     ctx.lineTo(7, 13);
     ctx.lineTo(13, 13);
     ctx.closePath();
-
     ctx.fillStyle = '#ffffff';
     ctx.fill();
     ctx.lineWidth = 1.5;
@@ -1032,53 +1117,440 @@ function drawCursor(
   ctx.restore();
 }
 
-// 8. Draw Taskbar
 function drawTaskbar(
   ctx: CanvasRenderingContext2D,
+  el: TaskbarElement,
   x: number,
   y: number,
   w: number,
-  h: number
+  h: number,
+  pal: RetroThemePalette
 ) {
-  // Luna Blue taskbar gradient
+  // Optional Start Menu Popup
+  if (el.startMenuOpen) {
+    const mw = 240;
+    const mh = 228;
+    const mx = x;
+    const my = y - mh;
+
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(mx, my, mw, mh);
+    ctx.strokeStyle = pal.borderColor;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(mx, my, mw, mh);
+
+    const headGrad = ctx.createLinearGradient(mx, my, mx, my + 42);
+    headGrad.addColorStop(0, pal.titleActiveTop);
+    headGrad.addColorStop(1, pal.titleActiveBottom);
+    ctx.fillStyle = headGrad;
+    ctx.fillRect(mx, my, mw, 42);
+
+    const logo = imageCache.get(SAMPLE_ART.logo);
+    if (logo && logo.complete && logo.naturalWidth > 0) {
+      ctx.drawImage(logo, mx + 10, my + 7, 28, 28);
+    }
+    ctx.font = 'bold 12px Tahoma, sans-serif';
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'left';
+    ctx.fillText(el.userName || 'Creator', mx + 46, my + 26);
+
+    ctx.fillStyle = '#d3e5fa';
+    ctx.fillRect(mx + mw * 0.55, my + 42, mw * 0.45, mh - 70);
+
+    const leftItems = ['Retro Browser', 'Messenger', 'Notepad', 'Retro Paint', 'Command Prompt'];
+    ctx.font = '11px Tahoma, sans-serif';
+    ctx.fillStyle = '#111111';
+    leftItems.forEach((lbl, i) => {
+      ctx.fillText(lbl, mx + 14, my + 66 + i * 28);
+    });
+
+    const rightItems = ['My Documents', 'My Pictures', 'My Computer', 'Control Panel', 'Search'];
+    ctx.fillStyle = '#0b2b5e';
+    rightItems.forEach((lbl, i) => {
+      ctx.fillText(lbl, mx + mw * 0.55 + 10, my + 66 + i * 26);
+    });
+
+    ctx.fillStyle = pal.titleActiveBottom;
+    ctx.fillRect(mx, my + mh - 28, mw, 28);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 10px Tahoma, sans-serif';
+    ctx.textAlign = 'right';
+    ctx.fillText('Log Off    Turn Off', mx + mw - 12, my + mh - 10);
+  }
+
+  // Main Taskbar Strip
   const barGrad = ctx.createLinearGradient(x, y, x, y + h);
-  barGrad.addColorStop(0, '#1f2f86');
-  barGrad.addColorStop(0.1, '#245ddb');
-  barGrad.addColorStop(0.9, '#1941a5');
-  barGrad.addColorStop(1, '#143586');
+  barGrad.addColorStop(0, pal.taskbarTop);
+  barGrad.addColorStop(0.5, pal.taskbarMid);
+  barGrad.addColorStop(1, pal.taskbarBottom);
   ctx.fillStyle = barGrad;
   ctx.fillRect(x, y, w, h);
 
-  // Green Start Button
-  const startW = 100;
+  // Start Button
+  const startW = Math.min(108, w * 0.22);
   const startGrad = ctx.createLinearGradient(x, y, x, y + h);
-  startGrad.addColorStop(0, '#3c8d3c');
-  startGrad.addColorStop(0.3, '#3b923b');
-  startGrad.addColorStop(1, '#1e5a1e');
+  startGrad.addColorStop(0, pal.startTop);
+  startGrad.addColorStop(1, pal.startBottom);
   ctx.fillStyle = startGrad;
   ctx.fillRect(x, y, startW, h);
 
-  ctx.font = 'bold italic 14px "Franklin Gothic Medium", Tahoma, sans-serif';
+  const logo = imageCache.get(SAMPLE_ART.logo);
+  if (logo && logo.complete && logo.naturalWidth > 0) {
+    ctx.drawImage(logo, x + 10, y + (h - 18) / 2, 18, 18);
+  }
+  ctx.font = 'bold italic 14px Tahoma, sans-serif';
   ctx.fillStyle = '#ffffff';
   ctx.textAlign = 'left';
-  ctx.fillText('🪟 start', x + 10, y + h * 0.68);
+  ctx.textBaseline = 'middle';
+  ctx.fillText(el.startLabel || 'start', x + 34, y + h / 2 + 1);
 
-  // Notification Tray
-  const trayW = 85;
+  // Window Tabs
+  const tabs =
+    el.activeWindowTitles && el.activeWindowTitles.length > 0
+      ? el.activeWindowTitles
+      : ['RetroCut Project', 'Untitled - Notepad'];
+  let tx = x + startW + 8;
+  const trayW = 92;
+  const maxTabX = x + w - trayW - 8;
+  ctx.font = '11px Tahoma, sans-serif';
+  tabs.forEach((t, idx) => {
+    const tw = Math.min(145, maxTabX - tx);
+    if (tw < 45) return;
+    ctx.fillStyle = idx === 0 ? 'rgba(255,255,255,0.22)' : 'rgba(0,0,0,0.18)';
+    ctx.fillRect(tx, y + 4, tw, h - 8);
+    ctx.strokeStyle = 'rgba(255,255,255,0.28)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(tx, y + 4, tw, h - 8);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(t.slice(0, 18), tx + 8, y + h / 2 + 1);
+    tx += tw + 6;
+  });
+
+  // Tray
   const trayX = x + w - trayW;
   const trayGrad = ctx.createLinearGradient(trayX, y, trayX, y + h);
-  trayGrad.addColorStop(0, '#092c74');
-  trayGrad.addColorStop(1, '#0d42a6');
+  trayGrad.addColorStop(0, pal.trayTop);
+  trayGrad.addColorStop(1, pal.trayBottom);
   ctx.fillStyle = trayGrad;
   ctx.fillRect(trayX, y, trayW, h);
 
   ctx.font = '11px Tahoma, sans-serif';
   ctx.fillStyle = '#ffffff';
   ctx.textAlign = 'center';
-  ctx.fillText('🔔 11:45 PM', trayX + trayW / 2, y + h * 0.66);
+  ctx.fillText(el.timeString || '11:45 PM', trayX + trayW / 2 + 4, y + h / 2 + 1);
+  ctx.textBaseline = 'alphabetic';
 }
 
-// Helper: Word wrap for dialogs and text blocks
+function drawBsod(
+  ctx: CanvasRenderingContext2D,
+  el: BsodElement,
+  time: number,
+  x: number,
+  y: number,
+  w: number,
+  h: number
+) {
+  ctx.fillStyle = el.bgColor || '#0000AA';
+  ctx.fillRect(x, y, w, h);
+
+  const relTime = Math.max(0, time - el.startTime);
+  const pct = el.animateDump !== false
+    ? Math.min(100, Math.floor((relTime / Math.max(0.5, el.duration)) * 100))
+    : 100;
+
+  const padX = w * 0.06;
+  let cy = y + h * 0.09;
+  const maxW = w - padX * 2;
+  ctx.fillStyle = '#ffffff';
+  ctx.textAlign = 'left';
+  ctx.font = 'bold 14px "Lucida Console", monospace';
+  cy = drawMultilineText(
+    ctx,
+    el.headerText || 'A problem has been detected and the system has been halted to prevent damage to your computer.',
+    x + padX,
+    cy,
+    maxW,
+    20
+  );
+  cy += 14;
+  ctx.fillStyle = '#E0F2FE';
+  ctx.fillText(el.errorCode || 'DRIVER_IRQL_NOT_LESS_OR_EQUAL', x + padX, cy);
+  cy += 24;
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '12px "Lucida Console", monospace';
+  cy = drawMultilineText(
+    ctx,
+    el.detailsText || 'If this is the first time you have seen this stop error screen, restart your computer.',
+    x + padX,
+    cy,
+    maxW,
+    18
+  );
+  cy += 18;
+  ctx.fillText('Technical information:', x + padX, cy);
+  cy += 18;
+  ctx.fillText('*** STOP: 0x000000D1 (0x0000000C, 0x00000002, 0x00000000, 0xF86B5A89)', x + padX, cy);
+  cy += 18;
+  ctx.fillText(`*** ${el.moduleName || 'RETROCUT_FX.SYS'} — Address F86B5A89 base at F86B5000`, x + padX, cy);
+  ctx.font = 'bold 13px "Lucida Console", monospace';
+  ctx.fillText(`Beginning dump of physical memory... ${pct}% complete`, x + padX, y + h - h * 0.08);
+}
+
+function drawProgressDialog(
+  ctx: CanvasRenderingContext2D,
+  el: ProgressDialogElement,
+  time: number,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  pal: RetroThemePalette
+) {
+  const titleH = 26;
+  const relTime = Math.max(0, time - el.startTime);
+  const ratio = Math.max(0, Math.min(1, relTime / Math.max(0.1, el.duration)));
+  const currentPct = Math.max(0, Math.min(100, (el.progressStart ?? 0) + ((el.progressEnd ?? 100) - (el.progressStart ?? 0)) * ratio));
+
+  ctx.fillStyle = 'rgba(0,0,0,0.4)';
+  ctx.fillRect(x + 4, y + 4, w, h);
+  ctx.fillStyle = pal.windowBg;
+  ctx.fillRect(x, y, w, h);
+  ctx.strokeStyle = pal.borderColor;
+  ctx.lineWidth = 3;
+  ctx.strokeRect(x, y, w, h);
+
+  drawRetroTitlebar(ctx, x, y, w, titleH, `${el.dialogTitle || 'Copying Files...'} (${Math.round(currentPct)}%)`, 'folder', pal, true, false);
+
+  const folderImg = imageCache.get(XP_ICON_PATHS['folder']);
+  const pcImg = imageCache.get(XP_ICON_PATHS['my-computer']);
+  if (folderImg && folderImg.complete) ctx.drawImage(folderImg, x + 18, y + titleH + 12, 26, 26);
+  if (pcImg && pcImg.complete) ctx.drawImage(pcImg, x + w - 44, y + titleH + 12, 26, 26);
+
+  ctx.font = 'bold 11px Tahoma, sans-serif';
+  ctx.fillStyle = '#111';
+  ctx.textAlign = 'left';
+  ctx.fillText(el.actionText || 'Copying retro_video_final.mp4...', x + 16, y + titleH + 56);
+  ctx.font = '10px Tahoma, sans-serif';
+  ctx.fillStyle = '#444';
+  ctx.fillText(el.fromToText || "From 'My Projects' to 'Desktop'", x + 16, y + titleH + 72);
+
+  // Segmented green progress bar
+  const barX = x + 16;
+  const barY = y + titleH + 84;
+  const barW = w - 32;
+  const barH = 18;
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(barX, barY, barW, barH);
+  ctx.strokeStyle = '#686868';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(barX, barY, barW, barH);
+
+  const totalBlocks = 24;
+  const filledBlocks = Math.round((currentPct / 100) * totalBlocks);
+  const bw = (barW - 6 - (totalBlocks - 1) * 2) / totalBlocks;
+  for (let i = 0; i < filledBlocks; i++) {
+    const bx = barX + 3 + i * (bw + 2);
+    const g = ctx.createLinearGradient(bx, barY + 2, bx, barY + barH - 2);
+    g.addColorStop(0, '#52e552');
+    g.addColorStop(1, '#1a941a');
+    ctx.fillStyle = g;
+    ctx.fillRect(bx, barY + 3, Math.max(1, bw), barH - 6);
+  }
+
+  ctx.font = '10px Tahoma, sans-serif';
+  ctx.fillStyle = '#444';
+  ctx.fillText(el.speedText || `${Math.round(currentPct)}% complete • 4.2 MB/sec`, x + 16, y + h - 16);
+}
+
+function drawTerminal(
+  ctx: CanvasRenderingContext2D,
+  el: TerminalElement,
+  time: number,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  pal: RetroThemePalette
+) {
+  const titleH = 28;
+  ctx.fillStyle = 'rgba(0,0,0,0.4)';
+  ctx.fillRect(x + 4, y + 4, w, h);
+  ctx.fillStyle = pal.windowBg;
+  ctx.fillRect(x, y, w, h);
+  ctx.strokeStyle = pal.borderColor;
+  ctx.lineWidth = 3;
+  ctx.strokeRect(x, y, w, h);
+
+  drawRetroTitlebar(ctx, x, y, w, titleH, el.windowTitle || 'C:\\SYSTEM\\cmd.exe', 'terminal', pal, true, true);
+
+  ctx.fillStyle = el.bgColor || '#0c0c0c';
+  ctx.fillRect(x + 3, y + titleH, w - 6, h - titleH - 3);
+
+  const relTime = Math.max(0, time - el.startTime);
+  const fullText = el.commandText || 'dir /s\nLoading RetroCut Engine v1.0...\nOK. Ready for render!';
+  const shown =
+    el.typewriterEffect !== false
+      ? fullText.slice(0, Math.max(0, Math.floor(relTime * (el.typewriterSpeed || 28))))
+      : fullText;
+  const blink = Math.floor(relTime * 2.5) % 2 === 0 ? '_' : '';
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x + 6, y + titleH + 4, w - 12, h - titleH - 8);
+  ctx.clip();
+  ctx.font = '12px "Lucida Console", monospace';
+  ctx.fillStyle = el.textColor || '#d4d4d4';
+  ctx.textAlign = 'left';
+  ctx.fillText('RetroOS Command Shell [Version 5.1.2600]', x + 12, y + titleH + 20);
+  drawMultilineText(ctx, `${el.promptPrefix || 'C:\\Users\\Creator> '}${shown}${blink}`, x + 12, y + titleH + 42, w - 24, 17);
+  ctx.restore();
+}
+
+function drawMessenger(
+  ctx: CanvasRenderingContext2D,
+  el: MessengerElement,
+  time: number,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  pal: RetroThemePalette
+) {
+  const titleH = 28;
+  ctx.fillStyle = 'rgba(0,0,0,0.4)';
+  ctx.fillRect(x + 4, y + 4, w, h);
+  ctx.fillStyle = '#eef4fb';
+  ctx.fillRect(x, y, w, h);
+  ctx.strokeStyle = pal.borderColor;
+  ctx.lineWidth = 3;
+  ctx.strokeRect(x, y, w, h);
+
+  drawRetroTitlebar(
+    ctx,
+    x,
+    y,
+    w,
+    titleH,
+    el.windowTitle || `${el.contactName || 'Alex_2004'} - Conversation`,
+    'chat',
+    pal,
+    true,
+    true
+  );
+
+  // Contact banner
+  const bannerY = y + titleH;
+  const bannerH = 26;
+  ctx.fillStyle = '#cce0f9';
+  ctx.fillRect(x + 3, bannerY, w - 6, bannerH);
+  ctx.fillStyle = '#22c55e';
+  ctx.beginPath();
+  ctx.arc(x + 15, bannerY + 13, 4, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.font = 'bold 11px Tahoma, sans-serif';
+  ctx.fillStyle = '#0f2d5e';
+  ctx.textAlign = 'left';
+  ctx.fillText(el.contactName || 'Alex_2004', x + 24, bannerY + 17);
+
+  // Chat log box
+  const logY = bannerY + bannerH + 6;
+  const logH = Math.max(30, h - titleH - bannerH - 52);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(x + 8, logY, w - 16, logH);
+  ctx.strokeStyle = '#9ab3d5';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(x + 8, logY, w - 16, logH);
+
+  const relTime = Math.max(0, time - el.startTime);
+  const visibleMsgs = (el.messages || []).filter((m) => relTime >= m.timeOffset);
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x + 12, logY + 4, w - 24, logH - 8);
+  ctx.clip();
+  let cy = logY + 18;
+  visibleMsgs.forEach((msg) => {
+    ctx.font = 'bold 10px Tahoma, sans-serif';
+    ctx.fillStyle = msg.isMe ? '#1d4ed8' : '#b45309';
+    ctx.fillText(`${msg.sender} says:`, x + 14, cy);
+    cy += 14;
+    ctx.font = '11px Tahoma, sans-serif';
+    ctx.fillStyle = '#111111';
+    cy = drawMultilineText(ctx, msg.text, x + 22, cy, w - 42, 15) + 8;
+  });
+  ctx.restore();
+
+  // Bottom input bar
+  const inpY = logY + logH + 6;
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(x + 8, inpY, w - 16, 26);
+  ctx.strokeStyle = '#9ab3d5';
+  ctx.strokeRect(x + 8, inpY, w - 16, 26);
+  ctx.font = '10px Tahoma, sans-serif';
+  ctx.fillStyle = '#666';
+  ctx.fillText('Type a message...', x + 14, inpY + 17);
+}
+
+function drawErrorCascade(
+  ctx: CanvasRenderingContext2D,
+  el: ErrorCascadeElement,
+  time: number,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  pal: RetroThemePalette
+) {
+  const relTime = Math.max(0, time - el.startTime);
+  const interval = Math.max(0.04, el.intervalSec || 0.14);
+  const maxCount = Math.max(1, Math.min(24, el.count || 10));
+  const visibleCount = Math.max(1, Math.min(maxCount, Math.floor(relTime / interval) + 1));
+  const stepX = el.stepX ?? 14;
+  const stepY = el.stepY ?? 14;
+
+  const syntheticDialog: DialogElement = {
+    ...el,
+    type: 'dialog',
+    dialogTitle: el.dialogTitle || 'Task Failed Successfully',
+    message: el.message || 'An unexpected error occurred while displaying the previous error.',
+    iconType: el.iconType || 'error',
+    buttonLayout: 'ok',
+  };
+
+  for (let i = 0; i < visibleCount; i++) {
+    drawDialog(ctx, syntheticDialog, x + i * stepX, y + i * stepY, w, h, pal);
+  }
+}
+
+function drawMultilineText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number,
+  maxWidth: number,
+  lineHeight: number
+): number {
+  const paragraphs = text.split('\n');
+  let cy = y;
+  for (const para of paragraphs) {
+    const words = para.split(' ');
+    let line = '';
+    for (let n = 0; n < words.length; n++) {
+      const test = line ? `${line} ${words[n]}` : words[n];
+      if (ctx.measureText(test).width > maxWidth && line) {
+        ctx.fillText(line, x, cy);
+        line = words[n];
+        cy += lineHeight;
+      } else {
+        line = test;
+      }
+    }
+    ctx.fillText(line, x, cy);
+    cy += lineHeight;
+  }
+  return cy;
+}
+
 function wrapText(
   ctx: CanvasRenderingContext2D,
   text: string,
@@ -1087,25 +1559,9 @@ function wrapText(
   maxWidth: number,
   lineHeight: number
 ) {
-  const words = text.split(' ');
-  let line = '';
-
-  for (let n = 0; n < words.length; n++) {
-    const testLine = line + words[n] + ' ';
-    const metrics = ctx.measureText(testLine);
-    const testWidth = metrics.width;
-    if (testWidth > maxWidth && n > 0) {
-      ctx.fillText(line, x, y);
-      line = words[n] + ' ';
-      y += lineHeight;
-    } else {
-      line = testLine;
-    }
-  }
-  ctx.fillText(line, x, y);
+  drawMultilineText(ctx, text, x, y, maxWidth, lineHeight);
 }
 
-// Helper: Draw rounded rectangle path
 function drawRoundedRectPath(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -1128,7 +1584,6 @@ function drawRoundedRectPath(
   ctx.closePath();
 }
 
-// 9. Draw Assistant Character and Speech Bubble
 function drawAssistant(
   ctx: CanvasRenderingContext2D,
   el: AssistantElement,
@@ -1138,16 +1593,11 @@ function drawAssistant(
   w: number,
   h: number
 ) {
-  // Entrance/exit transition opacity (incl. legacy fade fallback). Outer
-  // scope passes base opacity so the product lands exactly once — same as
-  // the live XpAssistant preview (minus its selection floor).
   const relTime = time - el.startTime;
   const fadeAlpha = evaluateTransitions(el, time).opacity;
-
   const prevAlpha = ctx.globalAlpha;
   ctx.globalAlpha = prevAlpha * fadeAlpha;
 
-  // Draw transparent assistant character
   const evalDialogue = evaluateAssistantDialogue(el, time);
   const pose = evalDialogue.pose;
   const isAnimated = el.isAnimated ?? false;
@@ -1161,8 +1611,7 @@ function drawAssistant(
 
   if (isAnimated) {
     const sheetImg = imageCache.get(XP_ASSISTANT_SHEET);
-    const totalFrames = 33;
-    const frameIndex = Math.max(0, Math.floor((Math.max(0, relTime) * animationSpeed) % totalFrames));
+    const frameIndex = Math.max(0, Math.floor((Math.max(0, relTime) * animationSpeed) % XP_ASSISTANT_SHEET_FRAMES));
     if (sheetImg && sheetImg.complete && sheetImg.naturalWidth > 0) {
       ctx.drawImage(sheetImg, frameIndex * 240, 0, 240, 240, x, y, w, h);
     } else {
@@ -1181,7 +1630,6 @@ function drawAssistant(
   }
   ctx.restore();
 
-  // Draw dialogue bubble if active
   const showDialogue = evalDialogue.showDialogue && Boolean(evalDialogue.dialogueText);
   if (showDialogue && evalDialogue.dialogueText) {
     const bubbleBg = el.bubbleBgColor || '#FFFFE1';
@@ -1195,21 +1643,15 @@ function drawAssistant(
 
     ctx.font = `${bubbleFontSize}px Tahoma, sans-serif`;
     const lineHeight = Math.round(bubbleFontSize * 1.45);
-    // Typewriter text animation calculation
     const isTypewriter = el.typewriterEffect ?? false;
     const typewriterSpeed = el.typewriterSpeed || 25;
     const fullText = evalDialogue.dialogueText;
     const dialogueChunkTime = Math.max(0, relTime - evalDialogue.activeKeyframeTime);
-    let textToRender = fullText;
-
-    if (isTypewriter && fullText) {
-      const charsToShow = Math.max(0, Math.floor(dialogueChunkTime * typewriterSpeed + 0.0001));
-      textToRender = fullText.slice(0, charsToShow);
-    }
+    const textToRender = isTypewriter && fullText
+      ? fullText.slice(0, Math.max(0, Math.floor(dialogueChunkTime * typewriterSpeed + 0.0001)))
+      : fullText;
 
     const textMaxWidth = bubbleWidth - bubblePadding * 2;
-
-    // Break dialogueText by newlines, then wrap each paragraph
     const rawParagraphs = (textToRender || ' ').split('\n');
     const lines: string[] = [];
     rawParagraphs.forEach((paragraph) => {
@@ -1231,7 +1673,6 @@ function drawAssistant(
 
     let bx = x - bubbleWidth - 14;
     let by = y + h * 0.15;
-
     if (bubblePos === 'right') {
       bx = x + w + 14;
       by = y + h * 0.15;
@@ -1246,7 +1687,6 @@ function drawAssistant(
       by = y - bubbleHeight - 16;
     }
 
-    // Draw bubble drop shadow & background
     ctx.save();
     ctx.shadowColor = 'rgba(0, 0, 0, 0.3)';
     ctx.shadowBlur = 10;
@@ -1257,68 +1697,11 @@ function drawAssistant(
     ctx.fill();
     ctx.restore();
 
-    // Draw bubble outline border
     drawRoundedRectPath(ctx, bx, by, bubbleWidth, bubbleHeight, bubbleRadius);
     ctx.strokeStyle = bubbleBorder;
     ctx.lineWidth = 1;
     ctx.stroke();
 
-    // Draw speech pointer tail pointing toward assistant
-    if (bubblePos === 'left') {
-      const tailY = by + 24;
-      ctx.beginPath();
-      ctx.moveTo(bx + bubbleWidth, tailY - 8);
-      ctx.lineTo(bx + bubbleWidth + 12, tailY);
-      ctx.lineTo(bx + bubbleWidth, tailY + 8);
-      ctx.closePath();
-      ctx.fillStyle = bubbleBg;
-      ctx.fill();
-      ctx.beginPath();
-      ctx.moveTo(bx + bubbleWidth, tailY - 8);
-      ctx.lineTo(bx + bubbleWidth + 12, tailY);
-      ctx.lineTo(bx + bubbleWidth, tailY + 8);
-      ctx.strokeStyle = bubbleBorder;
-      ctx.lineWidth = 1;
-      ctx.stroke();
-    } else if (bubblePos === 'right') {
-      const tailY = by + 24;
-      ctx.beginPath();
-      ctx.moveTo(bx, tailY - 8);
-      ctx.lineTo(bx - 12, tailY);
-      ctx.lineTo(bx, tailY + 8);
-      ctx.closePath();
-      ctx.fillStyle = bubbleBg;
-      ctx.fill();
-      ctx.beginPath();
-      ctx.moveTo(bx, tailY - 8);
-      ctx.lineTo(bx - 12, tailY);
-      ctx.lineTo(bx, tailY + 8);
-      ctx.strokeStyle = bubbleBorder;
-      ctx.lineWidth = 1;
-      ctx.stroke();
-    } else {
-      const tailX = bubblePos === 'top' 
-        ? bx + bubbleWidth / 2 
-        : bubblePos === 'top-left' 
-        ? bx + bubbleWidth * 0.7 
-        : bx + bubbleWidth * 0.25;
-      ctx.beginPath();
-      ctx.moveTo(tailX - 8, by + bubbleHeight);
-      ctx.lineTo(tailX, by + bubbleHeight + 12);
-      ctx.lineTo(tailX + 8, by + bubbleHeight);
-      ctx.closePath();
-      ctx.fillStyle = bubbleBg;
-      ctx.fill();
-      ctx.beginPath();
-      ctx.moveTo(tailX - 8, by + bubbleHeight);
-      ctx.lineTo(tailX, by + bubbleHeight + 12);
-      ctx.lineTo(tailX + 8, by + bubbleHeight);
-      ctx.strokeStyle = bubbleBorder;
-      ctx.lineWidth = 1;
-      ctx.stroke();
-    }
-
-    // Render dialogue text
     ctx.fillStyle = bubbleText;
     ctx.font = `${bubbleFontSize}px Tahoma, sans-serif`;
     ctx.textAlign = 'left';
@@ -1326,8 +1709,8 @@ function drawAssistant(
     for (let i = 0; i < lines.length; i++) {
       ctx.fillText(lines[i], bx + bubblePadding, by + bubblePadding + i * lineHeight);
     }
+    ctx.textBaseline = 'alphabetic';
   }
 
   ctx.globalAlpha = prevAlpha;
 }
-

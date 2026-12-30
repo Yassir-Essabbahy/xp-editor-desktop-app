@@ -1,90 +1,17 @@
 import React from 'react';
-import { DialogElement } from '../../types/editor';
+import { DialogElement, RetroTheme } from '../../types/editor';
 import { XpTitlebarButtons } from './XpTitlebarButtons';
+import { getThemePalette, XP_ICON_PATHS } from '../../utils/xpAssets';
 
 interface XpDialogProps {
   element: DialogElement;
   isSelected: boolean;
+  theme?: RetroTheme;
 }
 
-export const XpDialog: React.FC<XpDialogProps> = ({ element, isSelected }) => {
-  const getIconGraphic = () => {
-    switch (element.iconType) {
-      case 'error':
-        return (
-          <div 
-            style={{
-              width: '34px',
-              height: '34px',
-              borderRadius: '50%',
-              background: 'radial-gradient(circle at 35% 35%, #ff4d4d, #cc0000)',
-              border: '2px solid #ffffff',
-              boxShadow: '0 2px 5px rgba(0,0,0,0.4)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              color: '#ffffff',
-              fontWeight: 900,
-              fontSize: '20px',
-              fontFamily: 'Arial, sans-serif',
-              flexShrink: 0,
-            }}
-          >
-            ✕
-          </div>
-        );
-      case 'warning':
-        return (
-          <div 
-            style={{
-              fontSize: '32px',
-              filter: 'drop-shadow(1px 2px 3px rgba(0,0,0,0.4))',
-              flexShrink: 0,
-            }}
-          >
-            ⚠️
-          </div>
-        );
-      case 'info':
-        return (
-          <div 
-            style={{
-              width: '34px',
-              height: '34px',
-              borderRadius: '50%',
-              background: 'radial-gradient(circle at 35% 35%, #3b82f6, #1d4ed8)',
-              border: '2px solid #ffffff',
-              boxShadow: '0 2px 5px rgba(0,0,0,0.4)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              color: '#ffffff',
-              fontWeight: 'bold',
-              fontSize: '20px',
-              fontFamily: 'Georgia, serif',
-              fontStyle: 'italic',
-              flexShrink: 0,
-            }}
-          >
-            i
-          </div>
-        );
-      case 'question':
-        return (
-          <div 
-            style={{
-              fontSize: '32px',
-              filter: 'drop-shadow(1px 2px 3px rgba(0,0,0,0.4))',
-              flexShrink: 0,
-            }}
-          >
-            ❓
-          </div>
-        );
-      default:
-        return null;
-    }
-  };
+export const XpDialog: React.FC<XpDialogProps> = ({ element, isSelected, theme = 'luna-blue' }) => {
+  const pal = getThemePalette(theme);
+  const iconSrc = XP_ICON_PATHS[element.iconType] || XP_ICON_PATHS['error'];
 
   const renderButtons = () => {
     const layout = element.buttonLayout || 'ok';
@@ -108,53 +35,48 @@ export const XpDialog: React.FC<XpDialogProps> = ({ element, isSelected }) => {
       outlineOffset: '-4px',
     };
 
-    switch (layout) {
-      case 'ok-cancel':
-        return (
-          <div style={{ display: 'flex', gap: '8px', justifyContent: 'center' }}>
-            <button style={buttonStyle}>OK</button>
-            <button style={{ ...buttonStyle, outline: 'none' }}>Cancel</button>
-          </div>
-        );
-      case 'yes-no':
-        return (
-          <div style={{ display: 'flex', gap: '8px', justifyContent: 'center' }}>
-            <button style={buttonStyle}>Yes</button>
-            <button style={{ ...buttonStyle, outline: 'none' }}>No</button>
-          </div>
-        );
-      case 'retry-cancel':
-        return (
-          <div style={{ display: 'flex', gap: '8px', justifyContent: 'center' }}>
-            <button style={buttonStyle}>Retry</button>
-            <button style={{ ...buttonStyle, outline: 'none' }}>Cancel</button>
-          </div>
-        );
-      case 'ok':
-      default:
-        return (
-          <div style={{ display: 'flex', justifyContent: 'center' }}>
-            <button style={buttonStyle}>OK</button>
-          </div>
-        );
-    }
+    const labels =
+      layout === 'ok-cancel'
+        ? ['OK', 'Cancel']
+        : layout === 'yes-no'
+        ? ['Yes', 'No']
+        : layout === 'retry-cancel'
+        ? ['Retry', 'Cancel']
+        : ['OK'];
+
+    return (
+      <div style={{ display: 'flex', gap: '8px', justifyContent: 'center' }}>
+        {labels.map((label, idx) => (
+          <button key={label} style={idx === 0 ? buttonStyle : { ...buttonStyle, outline: 'none' }}>
+            {label}
+          </button>
+        ))}
+      </div>
+    );
   };
 
   return (
-    <div 
+    <div
       className="xp-window-chrome"
       style={{
         width: '100%',
         height: '100%',
-        boxShadow: isSelected 
-          ? '0 0 0 2px var(--accent), 0 8px 30px rgba(0,0,0,0.7)' 
+        background: pal.windowBg,
+        borderColor: pal.borderColor,
+        boxShadow: isSelected
+          ? '0 0 0 2px var(--accent), 0 8px 30px rgba(0,0,0,0.7)'
           : '3px 5px 20px rgba(0,0,0,0.6)',
       }}
     >
-      {/* Titlebar with classic red [X] button only */}
-      <div className="xp-titlebar">
+      <div
+        className="xp-titlebar"
+        style={{
+          background: `linear-gradient(180deg, ${pal.titleActiveTop} 0%, ${pal.titleActiveMid} 18%, ${pal.titleActiveTop} 55%, ${pal.titleActiveBottom} 100%)`,
+          textShadow: `1px 1px 0 ${pal.titleTextShadow}`,
+        }}
+      >
         <div style={{ display: 'flex', alignItems: 'center', gap: '6px', overflow: 'hidden' }}>
-          <span style={{ fontSize: '11px', flexShrink: 0 }}>⚠️</span>
+          <img src={iconSrc} alt="" style={{ width: '14px', height: '14px', flexShrink: 0 }} />
           <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
             {element.dialogTitle || 'System Alert'}
           </span>
@@ -162,11 +84,10 @@ export const XpDialog: React.FC<XpDialogProps> = ({ element, isSelected }) => {
         <XpTitlebarButtons showMinMax={false} />
       </div>
 
-      {/* Dialog Body */}
-      <div 
+      <div
         style={{
           flex: 1,
-          background: '#ECE9D8',
+          background: pal.windowBg,
           padding: '16px 18px',
           display: 'flex',
           flexDirection: 'column',
@@ -175,25 +96,26 @@ export const XpDialog: React.FC<XpDialogProps> = ({ element, isSelected }) => {
           fontFamily: 'Tahoma, sans-serif',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
-          {getIconGraphic()}
-          <div 
-            style={{ 
-              fontSize: '11px', 
-              color: '#000000', 
+        <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
+          <img
+            src={iconSrc}
+            alt={element.iconType}
+            style={{ width: '32px', height: '32px', flexShrink: 0, imageRendering: 'pixelated' }}
+          />
+          <div
+            style={{
+              fontSize: '11px',
+              color: '#000000',
               lineHeight: 1.4,
               wordBreak: 'break-word',
               userSelect: 'none',
             }}
           >
-            {element.message || 'An unexpected error has occurred in Windows Explorer.'}
+            {element.message || 'An unexpected error has occurred.'}
           </div>
         </div>
 
-        {/* Action Buttons */}
-        <div style={{ marginTop: 'auto', paddingTop: '8px' }}>
-          {renderButtons()}
-        </div>
+        <div style={{ marginTop: 'auto', paddingTop: '8px' }}>{renderButtons()}</div>
       </div>
     </div>
   );

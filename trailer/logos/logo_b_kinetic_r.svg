@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="bgB" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0F172A"/>
+      <stop offset="55%" stop-color="#0C1F3E"/>
+      <stop offset="100%" stop-color="#0B2E3B"/>
+    </linearGradient>
+    <radialGradient id="auraB1" cx="0.2" cy="0.18" r="0.7">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.55"/>
+      <stop offset="100%" stop-color="#38BDF8" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="auraB2" cx="0.88" cy="0.85" r="0.65">
+      <stop offset="0%" stop-color="#10B981" stop-opacity="0.55"/>
+      <stop offset="100%" stop-color="#10B981" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="stemB" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#BAE6FD"/>
+    </linearGradient>
+    <linearGradient id="playB" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#60CDFF"/>
+      <stop offset="55%" stop-color="#34D399"/>
+      <stop offset="100%" stop-color="#FACC15"/>
+    </linearGradient>
+    <filter id="shB" x="-25%" y="-25%" width="150%" height="150%">
+      <feDropShadow dx="0" dy="18" stdDeviation="20" flood-color="#000000" flood-opacity="0.5"/>
+    </filter>
+    <clipPath id="sqB"><rect x="44" y="44" width="936" height="936" rx="224"/></clipPath>
+  </defs>
+  <g clip-path="url(#sqB)">
+    <rect x="44" y="44" width="936" height="936" fill="url(#bgB)"/>
+    <rect x="44" y="44" width="936" height="936" fill="url(#auraB1)"/>
+    <rect x="44" y="44" width="936" height="936" fill="url(#auraB2)"/>
+
+    <!-- Subtle rounded pixel-grid texture -->
+    <g opacity="0.12" stroke="#93C5FD" stroke-width="2">
+      <line x1="256" y1="44" x2="256" y2="980"/><line x1="512" y1="44" x2="512" y2="980"/><line x1="768" y1="44" x2="768" y2="980"/>
+      <line x1="44" y1="256" x2="980" y2="256"/><line x1="44" y1="512" x2="980" y2="512"/><line x1="44" y1="768" x2="980" y2="768"/>
+    </g>
+
+    <!-- Bold Geometric Monogram "R" merging with Play Arrow -->
+    <g filter="url(#shB)">
+      <!-- Left vertical pillar of R (filmstrip notches inside) -->
+      <rect x="228" y="208" width="156" height="608" rx="44" fill="url(#stemB)"/>
+      <rect x="272" y="268" width="68" height="44" rx="14" fill="#0C1F3E" opacity="0.88"/>
+      <rect x="272" y="368" width="68" height="44" rx="14" fill="#0C1F3E" opacity="0.88"/>
+      <rect x="272" y="468" width="68" height="44" rx="14" fill="#0C1F3E" opacity="0.88"/>
+      <rect x="272" y="568" width="68" height="44" rx="14" fill="#0C1F3E" opacity="0.88"/>
+      <rect x="272" y="668" width="68" height="44" rx="14" fill="#0C1F3E" opacity="0.88"/>
+
+      <!-- Upper bowl of R shaped like a crisp modern play wedge -->
+      <path d="M430 226 C430 202 456 188 478 202 L788 386 C810 399 810 431 788 444 L478 628 C456 642 430 628 430 604 Z" fill="url(#playB)"/>
+
+      <!-- Crisp bottom-right leg of R (dynamic video cut slant) -->
+      <polygon points="444,578 584,522 798,816 632,816" fill="url(#stemB)"/>
+    </g>
+  </g>
+  <rect x="44" y="44" width="936" height="936" rx="224" fill="none" stroke="url(#playB)" stroke-opacity="0.55" stroke-width="10"/>
+</svg>

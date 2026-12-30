@@ -1,14 +1,12 @@
 [package]
-name = "app"
-version = "0.1.0"
-description = "A Tauri App"
-authors = ["you"]
-license = ""
-repository = ""
+name = "retrocut"
+version = "1.0.0"
+description = "RetroCut — Retro 2000s Desktop Video Editor"
+authors = ["RetroCut Studio"]
+license = "MIT"
+repository = "https://github.com/Yassir-Essabbahy/xp-editor-desktop-app"
 edition = "2024"
 rust-version = "1.90"
-
-# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
 [lib]
 name = "app_lib"
