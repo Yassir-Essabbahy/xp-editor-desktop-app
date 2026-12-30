@@ -83,7 +83,7 @@ export const XpImageViewer: React.FC<XpImageViewerProps> = ({
         />
       </div>
 
-      {/* Iconic Windows XP Picture Viewer Toolbar */}
+      {/* Classic Retro Picture Viewer Toolbar */}
       <div className="xp-image-viewer-toolbar">
         <button 
           className="xp-viewer-btn" 

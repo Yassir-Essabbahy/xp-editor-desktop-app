@@ -164,7 +164,7 @@ export const XpAssistant: React.FC<XpAssistantProps> = ({ element, isSelected, c
         )}
       </div>
 
-      {/* 2. Authentic Windows XP Dialogue Speech Bubble */}
+      {/* 2. Classic Retro Dialogue Speech Bubble */}
       {showDialogue && (
         <div
           className="xp-assistant-bubble"
@@ -190,7 +190,7 @@ export const XpAssistant: React.FC<XpAssistantProps> = ({ element, isSelected, c
             cursor: 'default',
           }}
         >
-          {/* Dialogue Text Content with Windows XP Tahoma typography */}
+          {/* Dialogue Text Content with classic Tahoma typography */}
           <div
             style={{
               fontFamily: bubbleFont,

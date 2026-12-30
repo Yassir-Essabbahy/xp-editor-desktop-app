@@ -1,4 +1,4 @@
-// Utility for generating authentic Windows XP System Sounds and handling audio playback
+// Utility for generating retro desktop system sounds and handling audio playback
 
 class XpSoundGenerator {
   private ctx: AudioContext | null = null;

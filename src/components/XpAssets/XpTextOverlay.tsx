@@ -7,7 +7,7 @@ interface XpTextOverlayProps {
 }
 
 export const XpTextOverlay: React.FC<XpTextOverlayProps> = ({ element, isSelected }) => {
-  // If styled as classic Windows XP Notification Balloon (e.g. "Tour Windows XP", "Virtual Memory Minimum Too Low")
+  // If styled as a classic retro Notification Balloon (e.g. "System Update Ready", "Virtual Memory Minimum Too Low")
   if (element.balloonStyle) {
     return (
       <div
@@ -41,7 +41,7 @@ export const XpTextOverlay: React.FC<XpTextOverlayProps> = ({ element, isSelecte
 
         {/* Balloon Content Text */}
         <div style={{ fontSize: `${element.fontSize || 11}px`, color: element.color || '#000000', lineHeight: 1.3, overflow: 'hidden' }}>
-          {element.text || 'Windows XP Notification Message'}
+          {element.text || 'Retro Notification Message'}
         </div>
 
         {/* Speech triangle tail pointing down */}

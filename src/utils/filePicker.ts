@@ -31,10 +31,10 @@ export function extractFriendlyName(pathOrUrl: string, fallback = 'image.jpg'): 
 }
 
 // Format window title without internal directory paths
-export function formatFriendlyTitle(rawTitle: string, defaultApp = 'Windows XP'): string {
+export function formatFriendlyTitle(rawTitle: string, defaultApp = 'Retro Desktop'): string {
   if (!rawTitle) return defaultApp;
-  // If title contains " - Windows Picture and Fax Viewer" or similar
-  const suffixMatch = rawTitle.match(/(.*?)(\s*-\s*Windows Picture and Fax Viewer.*)$/i);
+  // Strip directory paths while preserving any trailing " - ... Picture ... Viewer" suffix
+  const suffixMatch = rawTitle.match(/(.*?)(\s*-\s*[^-]*Picture[^-]*Viewer.*)$/i);
   if (suffixMatch) {
     const friendlyName = extractFriendlyName(suffixMatch[1].trim());
     return `${friendlyName}${suffixMatch[2]}`;

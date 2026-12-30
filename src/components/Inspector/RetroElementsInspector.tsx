@@ -84,7 +84,7 @@ export const RetroElementsInspector: React.FC<RetroElementsInspectorProps> = ({
     );
   }
 
-  // 2. Extra XP Window Controls (Live Typewriter Text & Retro Browser URL)
+  // 2. Extra Retro Window Controls (Live Typewriter Text & Retro Browser URL)
   if (selectedElement.type === 'xp-window') {
     const win = selectedElement as XpWindowElement;
     return (

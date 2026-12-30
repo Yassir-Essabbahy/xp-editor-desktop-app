@@ -121,7 +121,7 @@ export const PropertyInspector: React.FC<PropertyInspectorProps> = ({
       const updates: any = { [targetProp]: res.src };
       if (updateTitleWithFilename) {
         updates.imageName = res.name;
-        updates.title = `${res.name} - Windows Picture and Fax Viewer`;
+        updates.title = `${res.name} - Retro Picture Viewer`;
       }
       onUpdateElement(selectedElement.id, updates);
     } catch (err) {
@@ -877,7 +877,7 @@ export const PropertyInspector: React.FC<PropertyInspectorProps> = ({
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0 }}>
                 <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-main)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                  {extractFriendlyName(wallpaper.imageSrc, 'Windows XP Wallpaper')}
+                  {extractFriendlyName(wallpaper.imageSrc, 'Retro Wallpaper')}
                 </span>
                 <span style={{ fontSize: '10px', color: 'var(--text-muted)' }}>Desktop Background</span>
               </div>
@@ -892,10 +892,10 @@ export const PropertyInspector: React.FC<PropertyInspectorProps> = ({
               </button>
             </div>
 
-            {/* Built-in Windows XP Wallpapers Dropdown */}
+            {/* Built-in Retro Wallpapers Dropdown */}
             <div>
               <label style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block', marginBottom: '3px' }}>
-                Built-in Windows XP Wallpapers
+                Built-in Retro Wallpapers
               </label>
               <select
                 className="editor-select"
@@ -944,11 +944,11 @@ export const PropertyInspector: React.FC<PropertyInspectorProps> = ({
         </div>
       )}
 
-      {/* 2. Windows XP Application Window Specific Properties */}
+      {/* 2. Retro Application Window Specific Properties */}
       {isXpWindow && xpWin && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', borderTop: '1px solid var(--border-color)', paddingTop: '12px' }}>
           <span style={{ fontSize: '11px', fontWeight: 600, color: 'var(--accent)', textTransform: 'uppercase', display: 'flex', alignItems: 'center', gap: '5px' }}>
-            <Sparkles size={12} /> XP Window Settings
+            <Sparkles size={12} /> Retro Window Settings
           </span>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
             <div>
@@ -969,9 +969,9 @@ export const PropertyInspector: React.FC<PropertyInspectorProps> = ({
                 value={xpWin.windowType}
                 onChange={(e) => onUpdateElement(selectedElement.id, { windowType: e.target.value as any } as any)}
               >
-                <option value="generic">Standard Windows App</option>
+                <option value="generic">Standard Retro App</option>
                 <option value="notepad">Notepad Text Editor</option>
-                <option value="paint">MS Paint</option>
+                <option value="paint">Retro Paint</option>
                 <option value="cdplayer">CD Audio Player</option>
                 <option value="error">System Error Alert Dialog</option>
               </select>
@@ -1077,11 +1077,11 @@ export const PropertyInspector: React.FC<PropertyInspectorProps> = ({
         </div>
       )}
 
-      {/* 3. Windows Picture and Fax Viewer Specific Properties */}
+      {/* 3. Retro Picture Viewer Specific Properties */}
       {isImageViewer && imageViewer && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', borderTop: '1px solid var(--border-color)', paddingTop: '12px' }}>
           <span style={{ fontSize: '11px', fontWeight: 600, color: 'var(--accent)', textTransform: 'uppercase', display: 'flex', alignItems: 'center', gap: '5px' }}>
-            <ImageIcon size={12} /> XP Picture Viewer Settings
+            <ImageIcon size={12} /> Retro Picture Viewer Settings
           </span>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
             {/* Display Image & Replace Image button */}
@@ -1159,7 +1159,7 @@ export const PropertyInspector: React.FC<PropertyInspectorProps> = ({
                 value={imageViewer.imageName || ''}
                 onChange={(e) => onUpdateElement(selectedElement.id, { 
                   imageName: e.target.value,
-                  title: `${e.target.value} - Windows Picture and Fax Viewer`
+                  title: `${e.target.value} - Retro Picture Viewer`
                 } as any)}
               />
             </div>
@@ -1221,11 +1221,11 @@ export const PropertyInspector: React.FC<PropertyInspectorProps> = ({
         </div>
       )}
 
-      {/* 4. Windows XP Dialog / Message Box */}
+      {/* 4. Retro Dialog / Message Box */}
       {isDialog && dialog && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', borderTop: '1px solid var(--border-color)', paddingTop: '12px' }}>
           <span style={{ fontSize: '11px', fontWeight: 600, color: 'var(--accent)', textTransform: 'uppercase', display: 'flex', alignItems: 'center', gap: '5px' }}>
-            <Sparkles size={12} /> XP Dialog Box Settings
+            <Sparkles size={12} /> Retro Dialog Box Settings
           </span>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
             <div>
@@ -1334,7 +1334,7 @@ export const PropertyInspector: React.FC<PropertyInspectorProps> = ({
               onClick={() => onUpdateElement(selectedElement.id, { balloonStyle: !textOverlay.balloonStyle } as any)}
             >
               {textOverlay.balloonStyle ? <CheckSquare size={14} color="var(--accent)" /> : <Square size={14} color="var(--text-dim)" />}
-              <span style={{ fontSize: '11px', color: 'var(--text-main)' }}>XP Notification Balloon Style</span>
+              <span style={{ fontSize: '11px', color: 'var(--text-main)' }}>Retro Notification Balloon Style</span>
             </div>
             {textOverlay.balloonStyle && (
               <div>
@@ -1380,7 +1380,7 @@ export const PropertyInspector: React.FC<PropertyInspectorProps> = ({
       {isCursor && cursor && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', borderTop: '1px solid var(--border-color)', paddingTop: '12px' }}>
           <span style={{ fontSize: '11px', fontWeight: 600, color: 'var(--accent)', textTransform: 'uppercase', display: 'flex', alignItems: 'center', gap: '5px' }}>
-            <Sparkles size={12} /> XP Cursor & Motion Path
+            <Sparkles size={12} /> Retro Cursor & Motion Path
           </span>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
             <div>
@@ -1845,7 +1845,7 @@ export const PropertyInspector: React.FC<PropertyInspectorProps> = ({
           <div style={{ display: 'flex', flexDirection: 'column', gap: '14px', borderTop: '1px solid var(--border-color)', paddingTop: '14px' }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
               <span style={{ fontSize: '11px', fontWeight: 600, color: 'var(--accent)', textTransform: 'uppercase', display: 'flex', alignItems: 'center', gap: '5px' }}>
-                <Bot size={13} /> XP Assistant Character
+                <Bot size={13} /> Retro Assistant Character
               </span>
               {hasDialogueKfs && (
                 <span style={{ fontSize: '10px', color: '#ec4899', background: 'rgba(236,72,153,0.15)', padding: '2px 6px', borderRadius: '4px', border: '1px solid rgba(236,72,153,0.3)' }}>
