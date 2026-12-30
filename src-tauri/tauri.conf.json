@@ -28,7 +28,7 @@
   "bundle": {
     "active": true,
     "targets": ["msi", "nsis"],
-    "publisher": "RetroCut Studio",
+    "publisher": "Yes Sir Studio",
     "shortDescription": "Retro 2000s desktop-style video editor",
     "longDescription": "Create nostalgic early-2000s desktop videos, error cascades, terminal stories, and retro social clips with built-in offline H.264 MP4 and GIF export.",
     "category": "Video",

@@ -2,7 +2,7 @@
 name = "retrocut"
 version = "1.0.0"
 description = "RetroCut retro desktop video editor"
-authors = ["RetroCut Studio"]
+authors = ["Yes Sir Studio"]
 license = "MIT"
 repository = "https://github.com/Yassir-Essabbahy/xp-editor-desktop-app"
 edition = "2024"
