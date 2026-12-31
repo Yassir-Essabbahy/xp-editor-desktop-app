@@ -2,7 +2,7 @@ name: Build Windows MSIX (Microsoft Store)
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, feat/store-durable-iap ]
     tags: [ 'v*' ]
   workflow_dispatch:
 
@@ -40,7 +40,12 @@ jobs:
 
       - name: Build Tauri Release & Pack MSIX
         shell: pwsh
-        run: .\packaging\msix\build-msix.ps1 -Version "1.0.0.0" -SkipNpmCi
+        run: .\packaging\msix\build-msix.ps1 -Version "1.0.1.0" -SkipNpmCi
+
+      - name: Print Artifact SHA-256 Checksums
+        shell: pwsh
+        run: |
+          Get-FileHash -Algorithm SHA256 dist-msix\RetroCut_x64.msix, src-tauri\target\release\retrocut.exe | Format-Table -AutoSize
 
       - name: Upload MSIX Store Package Artifact
         uses: actions/upload-artifact@v4

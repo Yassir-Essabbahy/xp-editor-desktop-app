@@ -1,6 +1,6 @@
 [package]
 name = "retrocut"
-version = "1.0.0"
+version = "1.0.1"
 description = "RetroCut retro desktop video editor"
 authors = ["Yes Sir Studio"]
 license = "MIT"

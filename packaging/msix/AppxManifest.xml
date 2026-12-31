@@ -9,7 +9,7 @@
   <Identity
     Name="YesSirStudio.RetroCut"
     Publisher="CN=DE64F88D-1CD0-4D64-AD49-15E684C72AEC"
-    Version="1.0.0.0"
+    Version="1.0.1.0"
     ProcessorArchitecture="x64" />
 
   <Properties>
