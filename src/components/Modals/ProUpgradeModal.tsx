@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
-import { X, Crown, Check, Sparkles, ShieldCheck } from 'lucide-react';
+import { X, Crown, Check, Sparkles, ShieldCheck, RefreshCw } from 'lucide-react';
 import {
   LicenseState,
   PRO_FEATURES,
+  loadLicenseState,
   purchaseProUpgrade,
-  resetLicenseToFree,
 } from '../../utils/licensing';
 import { SAMPLE_ART } from '../../utils/xpAssets';
 
@@ -22,20 +22,51 @@ export const ProUpgradeModal: React.FC<ProUpgradeModalProps> = ({
   onLicenseChanged,
 }) => {
   const [busy, setBusy] = useState(false);
-  const [feedback, setFeedback] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [feedback, setFeedback] = useState<{ text: string; tone: 'success' | 'info' | 'error' } | null>(null);
 
   if (!isOpen) return null;
 
   const isPro = license.tier === 'pro';
+  const priceLabel = license.priceDisplay;
+  const storeUnavailable = license.status === 'unavailable';
 
   const handleUpgrade = async () => {
     setBusy(true);
     setFeedback(null);
-    const res = await purchaseProUpgrade();
+    const res = await purchaseProUpgrade(license);
     setBusy(false);
-    setFeedback(res.message);
+    setFeedback({
+      text: res.message,
+      tone: res.success ? 'success' : res.status === 'cancelled' ? 'info' : 'error',
+    });
     onLicenseChanged(res.state);
   };
+
+  const handleRefresh = async () => {
+    setRefreshing(true);
+    setFeedback(null);
+    const next = await loadLicenseState();
+    setRefreshing(false);
+    onLicenseChanged(next);
+    if (next.tier === 'pro') {
+      setFeedback({ text: 'RetroCut Pro license active.', tone: 'success' });
+    } else if (next.message) {
+      setFeedback({
+        text: next.message,
+        tone: next.status === 'offline' || next.status === 'unavailable' ? 'info' : 'error',
+      });
+    } else {
+      setFeedback({ text: 'No active Pro license found.', tone: 'info' });
+    }
+  };
+
+  const feedbackStyles =
+    feedback?.tone === 'success'
+      ? { background: 'rgba(16, 185, 129, 0.12)', border: '1px solid rgba(16, 185, 129, 0.35)', color: '#6ee7b7' }
+      : feedback?.tone === 'error'
+      ? { background: 'rgba(239, 68, 68, 0.12)', border: '1px solid rgba(239, 68, 68, 0.35)', color: '#fca5a5' }
+      : { background: 'rgba(96, 205, 255, 0.1)', border: '1px solid rgba(96, 205, 255, 0.3)', color: '#bae6fd' };
 
   return (
     <div
@@ -103,8 +134,12 @@ export const ProUpgradeModal: React.FC<ProUpgradeModalProps> = ({
           <div>
             <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>Lifetime Creator License</div>
             <div style={{ display: 'flex', alignItems: 'baseline', gap: '6px', marginTop: '2px' }}>
-              <span style={{ fontSize: '26px', fontWeight: 800, color: '#fff' }}>{license.priceDisplay}</span>
-              <span style={{ fontSize: '11px', color: '#10b981', fontWeight: 600 }}>One-time payment</span>
+              <span style={{ fontSize: priceLabel ? '26px' : '16px', fontWeight: 800, color: '#fff' }}>
+                {priceLabel ?? (license.status === 'checking' ? 'Loading...' : 'Price unavailable')}
+              </span>
+              {priceLabel && (
+                <span style={{ fontSize: '11px', color: '#10b981', fontWeight: 600 }}>One-time payment</span>
+              )}
             </div>
           </div>
           <div style={{ textAlign: 'right', fontSize: '11px', color: 'var(--text-muted)' }}>
@@ -143,51 +178,70 @@ export const ProUpgradeModal: React.FC<ProUpgradeModalProps> = ({
           ))}
         </div>
 
-        {feedback && (
-          <div style={{ padding: '8px 12px', borderRadius: '6px', background: 'rgba(16, 185, 129, 0.12)', border: '1px solid rgba(16, 185, 129, 0.35)', fontSize: '11px', color: '#6ee7b7' }}>
-            {feedback}
+        {(feedback || (!isPro && license.message)) && (
+          <div style={{ padding: '8px 12px', borderRadius: '6px', fontSize: '11px', ...(feedback ? feedbackStyles : { background: 'rgba(96, 205, 255, 0.08)', border: '1px solid rgba(96, 205, 255, 0.25)', color: '#bae6fd' }) }}>
+            {feedback ? feedback.text : license.message}
           </div>
         )}
 
         {/* Action Buttons */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '4px' }}>
           {!isPro ? (
-            <button
-              type="button"
-              className="editor-btn primary"
-              style={{
-                width: '100%',
-                justifyContent: 'center',
-                padding: '10px',
-                fontSize: '13px',
-                fontWeight: 700,
-                background: 'linear-gradient(135deg, #f59e0b, #ea580c)',
-                borderColor: '#f59e0b',
-              }}
-              disabled={busy}
-              onClick={handleUpgrade}
-            >
-              <Crown size={15} />
-              <span>{busy ? 'Contacting Microsoft Store...' : `Unlock Pro · ${license.priceDisplay}`}</span>
-            </button>
+            <div style={{ display: 'flex', gap: '8px' }}>
+              <button
+                type="button"
+                className="editor-btn primary"
+                style={{
+                  flex: 1,
+                  justifyContent: 'center',
+                  padding: '10px',
+                  fontSize: '13px',
+                  fontWeight: 700,
+                  background: 'linear-gradient(135deg, #f59e0b, #ea580c)',
+                  borderColor: '#f59e0b',
+                  opacity: busy || storeUnavailable ? 0.65 : 1,
+                }}
+                disabled={busy || refreshing || storeUnavailable}
+                onClick={handleUpgrade}
+              >
+                <Crown size={15} />
+                <span>
+                  {busy
+                    ? 'Contacting Microsoft Store...'
+                    : priceLabel
+                    ? `Unlock Pro · ${priceLabel}`
+                    : storeUnavailable
+                    ? 'Store Unavailable'
+                    : 'Unlock Pro'}
+                </span>
+              </button>
+              <button
+                type="button"
+                className="editor-btn"
+                style={{ padding: '0 12px', fontSize: '11px' }}
+                disabled={busy || refreshing}
+                onClick={handleRefresh}
+                title="Refresh Microsoft Store license"
+              >
+                <RefreshCw size={13} />
+                <span>{refreshing ? '...' : 'Refresh'}</span>
+              </button>
+            </div>
           ) : (
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', color: '#10b981', fontWeight: 600 }}>
                 <Sparkles size={15} /> All RetroCut Pro features unlocked!
               </div>
-              {license.source === 'local-preview' && (
-                <button
-                  type="button"
-                  className="editor-btn"
-                  style={{ fontSize: '11px' }}
-                  onClick={() => {
-                    onLicenseChanged(resetLicenseToFree());
-                    setFeedback('Switched back to Free Edition for testing.');
-                  }}
-                >
-                  Switch to Free (Test)
-                </button>
-              )}
+              <button
+                type="button"
+                className="editor-btn"
+                style={{ fontSize: '11px' }}
+                disabled={refreshing}
+                onClick={handleRefresh}
+              >
+                <RefreshCw size={12} />
+                <span>Refresh</span>
+              </button>
             </div>
           )}
 

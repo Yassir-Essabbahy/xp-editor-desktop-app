@@ -1,24 +1,14 @@
+mod store_license;
+
 use serde::Serialize;
 use std::process::Command;
+use store_license::{PurchaseResponse, StoreLicenseResponse};
 
 #[derive(Serialize)]
 struct AppInfo {
   name: &'static str,
   version: &'static str,
   platform: &'static str,
-}
-
-#[derive(Serialize)]
-struct StoreLicenseResponse {
-  is_pro: bool,
-  source: &'static str,
-  price_display: &'static str,
-}
-
-#[derive(Serialize)]
-struct PurchaseResponse {
-  purchased: bool,
-  message: String,
 }
 
 #[tauri::command]
@@ -30,29 +20,17 @@ fn get_app_info() -> AppInfo {
   }
 }
 
-/// Checks whether the user owns the RetroCut Pro Microsoft Store Durable Add-On.
-/// When packaged in MSIX and signed by Microsoft Partner Center, connect the
-/// `windows` crate `Windows::Services::Store::StoreContext::GetDefault()` query here.
+/// Checks whether the user owns the RetroCut Pro Microsoft Store Durable Add-On
+/// (`RetroCut.Pro.Lifetime` / `9MZ9GBKC21MK`) and returns live Store pricing.
 #[tauri::command]
-fn check_store_license() -> StoreLicenseResponse {
-  StoreLicenseResponse {
-    is_pro: false,
-    source: "default",
-    price_display: "$3",
-  }
+async fn check_store_license() -> StoreLicenseResponse {
+  store_license::check_store_license().await
 }
 
-/// Launches the Microsoft Store in-app purchase sheet for the RetroCut Pro Durable Add-On.
+/// Launches the Microsoft Store in-app purchase dialog for the RetroCut Pro Durable Add-On.
 #[tauri::command]
-fn purchase_pro_license(addon_id: String) -> PurchaseResponse {
-  log::info!("Store purchase requested for add-on: {}", addon_id);
-  PurchaseResponse {
-    purchased: false,
-    message: format!(
-      "Store Add-On {} requires a Microsoft Store MSIX package identity.",
-      addon_id
-    ),
-  }
+async fn purchase_pro_license(app: tauri::AppHandle, addon_id: String) -> PurchaseResponse {
+  store_license::purchase_pro_license(app, addon_id).await
 }
 
 /// Reveals a saved video or project file in the native OS file manager.

@@ -23,7 +23,11 @@ import {
 import { evaluateAudioVolume } from './utils/keyframeAnimation';
 import { SAMPLE_ART, XP_ASSISTANT_POSE_MAP, XP_WALLPAPERS } from './utils/xpAssets';
 import { DEFAULT_TRACKS, PROJECT_TEMPLATES, ProjectTemplate } from './utils/templates';
-import { LicenseState, loadLicenseState, RETROCUT_PRO_ADDON_ID } from './utils/licensing';
+import {
+  createFreeLicenseState,
+  LicenseState,
+  loadLicenseState,
+} from './utils/licensing';
 import {
   SavedProjectSummary,
   deleteLocalProject,
@@ -64,12 +68,7 @@ export const App: React.FC = () => {
   const [railTab, setRailTab] = useState<FluentRailTab>('elements');
   const [isDrawerOpen, setIsDrawerOpen] = useState<boolean>(true);
 
-  const [license, setLicense] = useState<LicenseState>({
-    tier: 'free',
-    source: 'default',
-    productId: RETROCUT_PRO_ADDON_ID,
-    priceDisplay: '$3',
-  });
+  const [license, setLicense] = useState<LicenseState>(() => createFreeLicenseState('checking'));
 
   const [canUndo, setCanUndo] = useState<boolean>(false);
   const [canRedo, setCanRedo] = useState<boolean>(false);

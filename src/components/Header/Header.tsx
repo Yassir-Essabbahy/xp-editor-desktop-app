@@ -173,7 +173,7 @@ export const Header: React.FC<HeaderProps> = ({
             color: isPro ? '#34d399' : '#fcd34d',
             background: isPro ? 'rgba(16, 185, 129, 0.1)' : 'rgba(245, 158, 11, 0.1)',
           }}
-          title={isPro ? 'RetroCut Pro' : 'RetroCut Pro ($3)'}
+          title={isPro ? 'RetroCut Pro' : 'Upgrade to RetroCut Pro'}
         >
           <Crown size={12} />
           <span>{isPro ? 'PRO' : 'Go Pro'}</span>

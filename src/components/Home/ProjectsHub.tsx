@@ -22,7 +22,7 @@ import { LicenseTier } from '../../utils/licensing';
 interface ProjectsHubProps {
   projects: SavedProjectSummary[];
   licenseTier: LicenseTier;
-  priceDisplay: string;
+  priceDisplay: string | null;
   onCreateBlank: (ratio: AspectRatio) => void;
   onOpenSavedProject: (id: string) => void;
   onOpenFromDisk: () => void;
@@ -156,7 +156,7 @@ export const ProjectsHub: React.FC<ProjectsHubProps> = ({
             }}
           >
             <Crown size={13} />
-            <span>{isPro ? 'PRO' : `Pro ${priceDisplay}`}</span>
+            <span>{isPro ? 'PRO' : priceDisplay ? `Pro ${priceDisplay}` : 'Go Pro'}</span>
           </button>
         </div>
       </header>

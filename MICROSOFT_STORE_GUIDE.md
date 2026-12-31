@@ -2,14 +2,14 @@
 
 ## 1. Monetization Strategy (Built for a First Indie App with Minimal Marketing)
 
-**Chosen Model: Freemium (Free Download) + One-Time "RetroCut Pro" Lifetime Unlock ($3 USD)**
+**Chosen Model: Freemium (Free Download) + One-Time "RetroCut Pro" Lifetime Unlock (Store-supplied price)**
 
 Why this wins for your first Microsoft Store release:
 1. **Organic Store Search Discovery:** Free apps receive 10–30× more installs from Microsoft Store search (*"retro video editor"*, *"2000s video maker"*, *"meme video editor"*) than paid-upfront apps with 0 reviews.
 2. **Organic Viral Distribution:** Creators posting 9:16 TikTok/Shorts/Reels exported on the Free tier carry a subtle, tasteful `Made with RetroCut` corner badge — turning every exported video into free word-of-mouth marketing.
-3. **High Conversion, Zero Subscription Fatigue:** Indie video makers dislike monthly subscriptions. A fair **$3 one-time Microsoft Store Durable Add-On** converts reliably while keeping Store ratings high (4.5★+).
+3. **High Conversion, Zero Subscription Fatigue:** Indie video makers dislike monthly subscriptions. A one-time **Microsoft Store Durable Add-On** (Store-supplied pricing) converts reliably while keeping Store ratings high (4.5★+).
 
-| Feature | Free Edition | RetroCut Pro ($3 once) |
+| Feature | Free Edition | RetroCut Pro (one-time) |
 | :--- | :---: | :---: |
 | Full timeline, keyframes, Byte mascot, BSOD, Terminal, Messenger, Progress Dialog | ✅ | ✅ |
 | 720p & 1080p @ 30fps MP4, Animated GIF & WebM export | ✅ | ✅ |
@@ -25,7 +25,7 @@ Why this wins for your first Microsoft Store release:
 ## 2. Pre-Submission Steps in Microsoft Partner Center
 
 1. **Reserve App Name:** Reserve **RetroCut** (or *RetroCut — Retro Desktop Video Editor*) in Partner Center. Do **not** include the trademarked words "Microsoft" or "Windows XP" in the title.
-2. **Create Durable Add-On:** In Partner Center → *Add-ons* → create a Durable Add-On named **RetroCut Pro (Lifetime)** priced at **$3** and copy its 12-character Store ID into `RETROCUT_PRO_ADDON_ID` in `src/utils/licensing.ts`.
+2. **Create Durable Add-On:** In Partner Center → *Add-ons* → Durable Add-On **`RetroCut.Pro.Lifetime`** (Store ID **`9MZ9GBKC21MK`**, configured in `src/utils/licensing.ts` and `src-tauri/src/store_license.rs`). Pricing is read dynamically from the Microsoft Store at runtime.
 3. **Update MSIX Identity:** Edit `packaging/msix/AppxManifest.xml` and replace `Name` and `Publisher="CN=..."` with the exact values from Partner Center → *Product Identity*.
 4. **Build the MSIX:**
    - Automatically via GitHub Actions (`.github/workflows/build-windows-msix.yml`), OR

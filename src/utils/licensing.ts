@@ -1,30 +1,83 @@
 /**
  * RetroCut Licensing & Monetization Manager
  *
- * Strategy for first Microsoft Store app with low initial marketing:
- * - FREE download on Microsoft Store (maximizes organic discovery & reviews)
- * - Generous Free tier: full editor, 720p & 1080p @ 30fps MP4/WebM/GIF export,
- *   all core retro elements, Byte mascot, 4 HD wallpapers, Classic Blue theme.
- * - One-time "RetroCut Pro" Lifetime Upgrade ($3 USD via Microsoft Store
- *   Durable Add-On):
- *   - 4K UHD & 60 FPS export
- *   - Clean export without subtle corner "Made with RetroCut" badge
- *   - Pro Retro FX: CRT / Scanline / Chromatic Aberration filter & Error Cascade
- *   - All 4 OS Color Themes (Olive, Silver, Classic 2000) + all 8 HD wallpapers
- *   - Unlimited custom timeline tracks
+ * Model: Free base app + optional one-time lifetime "RetroCut Pro" Durable Add-On
+ * via Microsoft Store (NOT a subscription).
+ *
+ * Partner Center durable add-on:
+ * - Product ID (In-App Offer Token): RetroCut.Pro.Lifetime
+ * - Store ID: 9MZ9GBKC21MK
+ *
+ * Pricing is always supplied dynamically by the Microsoft Store (no hardcoded price).
+ * Entitlements are never faked or granted on cancellation, offline, unavailable, or errors.
  */
 
 export type LicenseTier = 'free' | 'pro';
 
+export type LicenseStatus =
+  | 'checking'
+  | 'active'
+  | 'not_owned'
+  | 'unavailable'
+  | 'offline'
+  | 'error';
+
+export type PurchaseStatus =
+  | 'succeeded'
+  | 'already_purchased'
+  | 'cancelled'
+  | 'network_error'
+  | 'server_error'
+  | 'unavailable'
+  | 'error';
+
 export interface LicenseState {
   tier: LicenseTier;
-  source: 'default' | 'microsoft-store' | 'local-preview';
+  status: LicenseStatus;
+  source: 'default' | 'microsoft-store' | 'unavailable';
   productId: string;
-  priceDisplay: string;
+  storeId: string;
+  /** Formatted price supplied directly by Microsoft Store, or null if unavailable. */
+  priceDisplay: string | null;
+  message?: string | null;
 }
 
-export const RETROCUT_PRO_ADDON_ID = '9NRETROCUTPRO01'; // Replace with real Partner Center Durable Add-On Store ID
-const STORAGE_KEY = 'retrocut_license_state_v1';
+export interface PurchaseOutcome {
+  success: boolean;
+  status: PurchaseStatus;
+  state: LicenseState;
+  message: string;
+}
+
+export interface StoreLicenseResponse {
+  is_pro: boolean;
+  status: string;
+  source: string;
+  product_id?: string;
+  store_id?: string;
+  price_display?: string | null;
+  message?: string | null;
+}
+
+export interface StorePurchaseResponse {
+  purchased: boolean;
+  status: string;
+  source: string;
+  product_id?: string;
+  store_id?: string;
+  price_display?: string | null;
+  message: string;
+}
+
+export interface LicenseBridge {
+  isTauri: boolean;
+  checkStoreLicense: () => Promise<StoreLicenseResponse>;
+  purchaseProLicense: (addonId: string) => Promise<StorePurchaseResponse>;
+}
+
+export const RETROCUT_PRO_PRODUCT_ID = 'RetroCut.Pro.Lifetime';
+export const RETROCUT_PRO_STORE_ID = '9MZ9GBKC21MK';
+export const RETROCUT_PRO_ADDON_ID = RETROCUT_PRO_STORE_ID;
 
 export const PRO_FEATURES = [
   {
@@ -54,105 +107,234 @@ export const PRO_FEATURES = [
   },
 ];
 
+const VALID_LICENSE_STATUSES = new Set<LicenseStatus>([
+  'checking',
+  'active',
+  'not_owned',
+  'unavailable',
+  'offline',
+  'error',
+]);
+
+const VALID_PURCHASE_STATUSES = new Set<PurchaseStatus>([
+  'succeeded',
+  'already_purchased',
+  'cancelled',
+  'network_error',
+  'server_error',
+  'unavailable',
+  'error',
+]);
+
+function normalizePrice(value: string | null | undefined): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function normalizeLicenseStatus(raw: string | undefined, isPro: boolean): LicenseStatus {
+  if (raw && VALID_LICENSE_STATUSES.has(raw as LicenseStatus)) {
+    return raw as LicenseStatus;
+  }
+  return isPro ? 'active' : 'error';
+}
+
+function normalizePurchaseStatus(raw: string | undefined, purchased: boolean): PurchaseStatus {
+  if (raw && VALID_PURCHASE_STATUSES.has(raw as PurchaseStatus)) {
+    return raw as PurchaseStatus;
+  }
+  return purchased ? 'succeeded' : 'error';
+}
+
+export function createFreeLicenseState(
+  status: LicenseStatus = 'checking',
+  source: LicenseState['source'] = 'default',
+  priceDisplay: string | null = null,
+  message: string | null = null
+): LicenseState {
+  return {
+    tier: 'free',
+    status,
+    source,
+    productId: RETROCUT_PRO_PRODUCT_ID,
+    storeId: RETROCUT_PRO_STORE_ID,
+    priceDisplay,
+    message,
+  };
+}
+
 function isTauriRuntime(): boolean {
   return typeof window !== 'undefined' && ('__TAURI_INTERNALS__' in window || '__TAURI__' in window);
 }
 
-export async function loadLicenseState(): Promise<LicenseState> {
-  // 1. Check Tauri / Microsoft Store runtime first
-  if (isTauriRuntime()) {
-    try {
-      const { invoke } = await import('@tauri-apps/api/core');
-      const res = await invoke<{ is_pro: boolean; source: string; price_display?: string }>('check_store_license');
-      if (res && res.is_pro) {
-        return {
-          tier: 'pro',
-          source: res.source === 'microsoft-store' ? 'microsoft-store' : 'local-preview',
-          productId: RETROCUT_PRO_ADDON_ID,
-          priceDisplay: res.price_display || '$3',
-        };
-      }
-    } catch {
-      // Fallback to local stored state
-    }
-  }
-
-  // 2. Local storage fallback (persists preview unlock or offline cached entitlement)
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (parsed?.tier === 'pro') {
-        return {
-          tier: 'pro',
-          source: parsed.source || 'local-preview',
-          productId: RETROCUT_PRO_ADDON_ID,
-          priceDisplay: '$3',
-        };
-      }
-    }
-  } catch {}
-
+function getDefaultBridge(): LicenseBridge {
   return {
-    tier: 'free',
-    source: 'default',
-    productId: RETROCUT_PRO_ADDON_ID,
-    priceDisplay: '$3',
+    isTauri: isTauriRuntime(),
+    checkStoreLicense: async () => {
+      const { invoke } = await import('@tauri-apps/api/core');
+      return await invoke<StoreLicenseResponse>('check_store_license');
+    },
+    purchaseProLicense: async (addonId: string) => {
+      const { invoke } = await import('@tauri-apps/api/core');
+      return await invoke<StorePurchaseResponse>('purchase_pro_license', { addonId });
+    },
   };
 }
 
-export async function purchaseProUpgrade(): Promise<{ success: boolean; state: LicenseState; message: string }> {
-  if (isTauriRuntime()) {
-    try {
-      const { invoke } = await import('@tauri-apps/api/core');
-      const res = await invoke<{ purchased: boolean; message: string }>('purchase_pro_license', {
-        addonId: RETROCUT_PRO_ADDON_ID,
-      });
-      if (res?.purchased) {
-        const next: LicenseState = {
-          tier: 'pro',
-          source: 'microsoft-store',
-          productId: RETROCUT_PRO_ADDON_ID,
-          priceDisplay: '$3',
-        };
-        try { localStorage.setItem(STORAGE_KEY, JSON.stringify(next)); } catch {}
-        return { success: true, state: next, message: res.message || 'RetroCut Pro unlocked!' };
-      }
+export async function loadLicenseState(bridge?: LicenseBridge): Promise<LicenseState> {
+  const activeBridge = bridge ?? getDefaultBridge();
+
+  if (!activeBridge.isTauri) {
+    return createFreeLicenseState(
+      'unavailable',
+      'unavailable',
+      null,
+      'Microsoft Store licensing requires the packaged Windows Store app.'
+    );
+  }
+
+  try {
+    const res = await activeBridge.checkStoreLicense();
+    const priceDisplay = normalizePrice(res?.price_display);
+    const verifiedPro =
+      res?.is_pro === true &&
+      res?.source === 'microsoft-store' &&
+      res?.status === 'active';
+
+    if (verifiedPro) {
       return {
-        success: false,
-        state: await loadLicenseState(),
-        message: res?.message || 'Purchase was not completed.',
+        tier: 'pro',
+        status: 'active',
+        source: 'microsoft-store',
+        productId: RETROCUT_PRO_PRODUCT_ID,
+        storeId: RETROCUT_PRO_STORE_ID,
+        priceDisplay,
+        message: res?.message ?? null,
       };
-    } catch {
-      // Fall through to local demo unlock in non-Store dev environment
     }
-  }
 
-  // Dev / web preview mode: allow activating Pro preview immediately
-  const next: LicenseState = {
-    tier: 'pro',
-    source: 'local-preview',
-    productId: RETROCUT_PRO_ADDON_ID,
-    priceDisplay: '$3',
-  };
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-  } catch {}
-  return {
-    success: true,
-    state: next,
-    message: 'RetroCut Pro unlocked (local preview).',
-  };
+    const status = normalizeLicenseStatus(res?.status, false);
+    return createFreeLicenseState(
+      status === 'active' ? 'error' : status,
+      res?.source === 'microsoft-store' ? 'microsoft-store' : 'unavailable',
+      priceDisplay,
+      res?.message ?? null
+    );
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : 'Unable to check Microsoft Store license.';
+    return createFreeLicenseState('error', 'unavailable', null, detail);
+  }
 }
 
-export function resetLicenseToFree(): LicenseState {
+export async function purchaseProUpgrade(
+  currentState?: LicenseState,
+  bridge?: LicenseBridge
+): Promise<PurchaseOutcome> {
+  const activeBridge = bridge ?? getDefaultBridge();
+  const basePrice = currentState?.priceDisplay ?? null;
+
+  if (!activeBridge.isTauri) {
+    const msg = 'Microsoft Store purchases require the packaged Windows Store app.';
+    return {
+      success: false,
+      status: 'unavailable',
+      state: createFreeLicenseState('unavailable', 'unavailable', null, msg),
+      message: msg,
+    };
+  }
+
   try {
-    localStorage.removeItem(STORAGE_KEY);
-  } catch {}
-  return {
-    tier: 'free',
-    source: 'default',
-    productId: RETROCUT_PRO_ADDON_ID,
-    priceDisplay: '$3',
-  };
+    const res = await activeBridge.purchaseProLicense(RETROCUT_PRO_STORE_ID);
+    const status = normalizePurchaseStatus(res?.status, res?.purchased === true);
+    const priceDisplay = normalizePrice(res?.price_display) ?? basePrice;
+    const isVerifiedGrant =
+      res?.purchased === true &&
+      res?.source === 'microsoft-store' &&
+      (status === 'succeeded' || status === 'already_purchased');
+
+    if (isVerifiedGrant) {
+      // Confirm live entitlement with the Store right after purchase.
+      const refreshed = await loadLicenseState(activeBridge);
+      if (refreshed.tier === 'pro') {
+        return {
+          success: true,
+          status,
+          state: { ...refreshed, priceDisplay: refreshed.priceDisplay ?? priceDisplay },
+          message: res.message || 'RetroCut Pro unlocked.',
+        };
+      }
+
+      // If Store returned Succeeded/AlreadyPurchased but license propagation is lagging,
+      // grant Pro from the verified Store purchase response itself.
+      if (refreshed.status === 'not_owned' || refreshed.status === 'offline' || refreshed.status === 'error') {
+        return {
+          success: true,
+          status,
+          state: {
+            tier: 'pro',
+            status: 'active',
+            source: 'microsoft-store',
+            productId: RETROCUT_PRO_PRODUCT_ID,
+            storeId: RETROCUT_PRO_STORE_ID,
+            priceDisplay: refreshed.priceDisplay ?? priceDisplay,
+            message: res.message || 'RetroCut Pro unlocked.',
+          },
+          message: res.message || 'RetroCut Pro unlocked.',
+        };
+      }
+    }
+
+    // Never grant Pro on cancellation, network error, server error, unavailable, or error.
+    const nextLicenseStatus: LicenseStatus =
+      status === 'network_error'
+        ? 'offline'
+        : status === 'unavailable'
+        ? 'unavailable'
+        : status === 'cancelled'
+        ? currentState?.status === 'active'
+          ? 'active'
+          : 'not_owned'
+        : 'error';
+
+    const message =
+      res?.message ||
+      (status === 'cancelled'
+        ? 'Purchase was cancelled.'
+        : status === 'network_error'
+        ? 'Unable to reach Microsoft Store. Check your connection and try again.'
+        : status === 'server_error'
+        ? 'Microsoft Store returned a server error. Please try again later.'
+        : status === 'unavailable'
+        ? 'Microsoft Store purchases are unavailable in this build.'
+        : 'Purchase could not be completed.');
+
+    const state: LicenseState =
+      currentState?.tier === 'pro' && currentState.source === 'microsoft-store'
+        ? { ...currentState, message }
+        : createFreeLicenseState(
+            nextLicenseStatus,
+            res?.source === 'microsoft-store' ? 'microsoft-store' : 'unavailable',
+            priceDisplay,
+            message
+          );
+
+    return {
+      success: false,
+      status,
+      state,
+      message,
+    };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Purchase could not be completed.';
+    const state =
+      currentState?.tier === 'pro' && currentState.source === 'microsoft-store'
+        ? { ...currentState, message }
+        : createFreeLicenseState('error', 'unavailable', basePrice, message);
+    return {
+      success: false,
+      status: 'error',
+      state,
+      message,
+    };
+  }
 }
