@@ -32,6 +32,12 @@ jobs:
           npm ci
           npm run build
 
+      - name: Run Licensing Mock Tests
+        run: node --test scratch/licensing_flow.test.mjs
+
+      - name: Run Rust Unit Tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+
       - name: Build Tauri Release & Pack MSIX
         shell: pwsh
         run: .\packaging\msix\build-msix.ps1 -Version "1.0.0.0" -SkipNpmCi
