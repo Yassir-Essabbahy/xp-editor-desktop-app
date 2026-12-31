@@ -7,12 +7,23 @@ pub const PRO_STORE_ID: &str = "9MZ9GBKC21MK";
 pub const HRESULT_OK: i32 = 0;
 pub const HRESULT_CANCELLED: i32 = 0x8007_04C7u32 as i32; // ERROR_CANCELLED
 pub const HRESULT_NO_PACKAGE: i32 = 0x8007_3D54u32 as i32; // APPMODEL_ERROR_NO_PACKAGE
+pub const HRESULT_NO_APPLICATION: i32 = 0x8007_3D57u32 as i32; // APPMODEL_ERROR_NO_APPLICATION
+pub const HRESULT_PACKAGE_NOT_FOUND: i32 = 0x8007_3CF0u32 as i32; // ERROR_PACKAGE_NOT_FOUND
+pub const HRESULT_CLASS_NOT_REGISTERED: i32 = 0x8004_0154u32 as i32; // REGDB_E_CLASSNOTREG
+pub const HRESULT_STORE_NOT_LICENSED: i32 = 0x803F_6107u32 as i32; // Store catalog/license unavailable
+pub const HRESULT_STORE_NO_IDENTITY: i32 = 0x803F_7000u32 as i32; // Store licensing unavailable
 pub const HRESULT_NO_INTERNET: i32 = 0x8007_2EE7u32 as i32; // ERROR_INTERNET_NAME_NOT_RESOLVED
 pub const HRESULT_CANNOT_CONNECT: i32 = 0x8007_2EFDu32 as i32; // ERROR_INTERNET_CANNOT_CONNECT
 pub const HRESULT_TIMEOUT: i32 = 0x8007_2EE2u32 as i32; // ERROR_INTERNET_TIMEOUT
+pub const HRESULT_CONN_ABORTED: i32 = 0x8007_2EFEu32 as i32; // ERROR_INTERNET_CONNECTION_ABORTED
 pub const HRESULT_NETWORK_UNREACHABLE: i32 = 0x8007_04CFu32 as i32; // ERROR_NETWORK_UNREACHABLE
 pub const HRESULT_INET_RESOURCE_NOT_FOUND: i32 = 0x800C_0005u32 as i32; // INET_E_RESOURCE_NOT_FOUND
 pub const HRESULT_INET_DOWNLOAD_FAILURE: i32 = 0x800C_0008u32 as i32; // INET_E_DOWNLOAD_FAILURE
+pub const HRESULT_INET_CONN_TIMEOUT: i32 = 0x800C_000Eu32 as i32; // INET_E_CONNECTION_TIMEOUT
+
+/// Maximum time to wait for the Store purchase dialog callback before returning a recoverable error.
+#[cfg(target_os = "windows")]
+const PURCHASE_WAIT_TIMEOUT_SECS: u64 = 180;
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct StoreLicenseResponse {
@@ -99,14 +110,33 @@ pub fn is_valid_pro_addon_request(addon_id: &str) -> bool {
 /// Pure helper: maps Store / WinRT HRESULT codes into license status categories.
 pub fn classify_license_hresult(code: i32) -> &'static str {
   match code {
-    HRESULT_NO_PACKAGE => "unavailable",
+    HRESULT_NO_PACKAGE
+    | HRESULT_NO_APPLICATION
+    | HRESULT_PACKAGE_NOT_FOUND
+    | HRESULT_CLASS_NOT_REGISTERED
+    | HRESULT_STORE_NOT_LICENSED
+    | HRESULT_STORE_NO_IDENTITY => "unavailable",
     HRESULT_NO_INTERNET
     | HRESULT_CANNOT_CONNECT
     | HRESULT_TIMEOUT
+    | HRESULT_CONN_ABORTED
     | HRESULT_NETWORK_UNREACHABLE
     | HRESULT_INET_RESOURCE_NOT_FOUND
-    | HRESULT_INET_DOWNLOAD_FAILURE => "offline",
+    | HRESULT_INET_DOWNLOAD_FAILURE
+    | HRESULT_INET_CONN_TIMEOUT => "offline",
     _ => "error",
+  }
+}
+
+/// Pure helper: builds an honest user-facing warning when pricing lookup fails for an unowned add-on.
+pub fn missing_price_message(is_pro: bool, price_display: &Option<String>) -> Option<String> {
+  if !is_pro && price_display.is_none() {
+    Some(
+      "Pricing is currently unavailable from Microsoft Store. The add-on may be unpublished or your device may be offline."
+        .to_string(),
+    )
+  } else {
+    None
   }
 }
 
@@ -125,11 +155,11 @@ pub fn map_purchase_status(raw_status: i32, extended_error: i32) -> (bool, &'sta
     2 => {
       if extended_error == HRESULT_OK || extended_error == HRESULT_CANCELLED {
         (false, "cancelled", "Purchase was cancelled.".to_string())
-      } else if extended_error == HRESULT_NO_PACKAGE {
+      } else if classify_license_hresult(extended_error) == "unavailable" {
         (
           false,
           "unavailable",
-          "Microsoft Store purchases require the packaged Store app.".to_string(),
+          "Microsoft Store purchases require the packaged Store app with a valid product catalog entry.".to_string(),
         )
       } else if classify_license_hresult(extended_error) == "offline" {
         (
@@ -293,6 +323,7 @@ mod win_store {
     }
 
     let price_display = fetch_formatted_price(&context);
+    let message = missing_price_message(is_pro, &price_display);
 
     StoreLicenseResponse {
       is_pro,
@@ -301,7 +332,7 @@ mod win_store {
       product_id: PRO_PRODUCT_ID,
       store_id: PRO_STORE_ID,
       price_display,
-      message: None,
+      message,
     }
   }
 
@@ -520,15 +551,28 @@ mod win_store {
     }
 
     tauri::async_runtime::spawn_blocking(move || {
-      rx.recv().unwrap_or_else(|_| PurchaseResponse {
-        purchased: false,
-        status: "error",
-        source: "microsoft-store",
-        product_id: PRO_PRODUCT_ID,
-        store_id: PRO_STORE_ID,
-        price_display: None,
-        message: "Microsoft Store purchase channel closed unexpectedly.".to_string(),
-      })
+      match rx.recv_timeout(std::time::Duration::from_secs(PURCHASE_WAIT_TIMEOUT_SECS)) {
+        Ok(resp) => resp,
+        Err(mpsc::RecvTimeoutError::Timeout) => PurchaseResponse {
+          purchased: false,
+          status: "error",
+          source: "microsoft-store",
+          product_id: PRO_PRODUCT_ID,
+          store_id: PRO_STORE_ID,
+          price_display: None,
+          message: "Microsoft Store purchase timed out. Use Refresh to check your license."
+            .to_string(),
+        },
+        Err(mpsc::RecvTimeoutError::Disconnected) => PurchaseResponse {
+          purchased: false,
+          status: "error",
+          source: "microsoft-store",
+          product_id: PRO_PRODUCT_ID,
+          store_id: PRO_STORE_ID,
+          price_display: None,
+          message: "Microsoft Store purchase channel closed unexpectedly.".to_string(),
+        },
+      }
     })
     .await
     .unwrap_or_else(|e| PurchaseResponse {
@@ -607,5 +651,24 @@ mod tests {
     assert_eq!(normalize_store_price(None), None);
     assert_eq!(normalize_store_price(Some("   ")), None);
     assert_eq!(normalize_store_price(Some(" $4.99 ")), Some("$4.99".to_string()));
+  }
+
+  #[test]
+  fn classifies_unpackaged_and_network_hresults_and_missing_price_warning() {
+    assert_eq!(classify_license_hresult(HRESULT_NO_PACKAGE), "unavailable");
+    assert_eq!(classify_license_hresult(HRESULT_NO_APPLICATION), "unavailable");
+    assert_eq!(classify_license_hresult(HRESULT_STORE_NOT_LICENSED), "unavailable");
+    assert_eq!(classify_license_hresult(HRESULT_STORE_NO_IDENTITY), "unavailable");
+    assert_eq!(classify_license_hresult(HRESULT_CLASS_NOT_REGISTERED), "unavailable");
+    assert_eq!(classify_license_hresult(HRESULT_CONN_ABORTED), "offline");
+    assert_eq!(classify_license_hresult(HRESULT_INET_CONN_TIMEOUT), "offline");
+    assert_eq!(classify_license_hresult(-1), "error");
+
+    let (ok, st, _) = map_purchase_status(2, HRESULT_STORE_NOT_LICENSED);
+    assert!(!ok && st == "unavailable");
+
+    assert!(missing_price_message(false, &None).is_some());
+    assert!(missing_price_message(false, &Some("$4.99".to_string())).is_none());
+    assert!(missing_price_message(true, &None).is_none());
   }
 }

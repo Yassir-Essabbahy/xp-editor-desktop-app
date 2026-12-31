@@ -163,6 +163,11 @@ export function createFreeLicenseState(
   };
 }
 
+/** Helper for preventing stale async license checks from overwriting newer user actions. */
+export function isLatestLicenseRequest(requestId: number, latestRequestId: number): boolean {
+  return requestId === latestRequestId;
+}
+
 function isTauriRuntime(): boolean {
   return typeof window !== 'undefined' && ('__TAURI_INTERNALS__' in window || '__TAURI__' in window);
 }
@@ -214,11 +219,17 @@ export async function loadLicenseState(bridge?: LicenseBridge): Promise<LicenseS
     }
 
     const status = normalizeLicenseStatus(res?.status, false);
+    const resolvedStatus = status === 'active' ? 'error' : status;
+    const message =
+      res?.message ??
+      (resolvedStatus === 'not_owned' && !priceDisplay
+        ? 'Pricing is currently unavailable from Microsoft Store. The add-on may be unpublished or your device may be offline.'
+        : null);
     return createFreeLicenseState(
-      status === 'active' ? 'error' : status,
+      resolvedStatus,
       res?.source === 'microsoft-store' ? 'microsoft-store' : 'unavailable',
       priceDisplay,
-      res?.message ?? null
+      message
     );
   } catch (err) {
     const detail = err instanceof Error ? err.message : 'Unable to check Microsoft Store license.';
@@ -264,24 +275,23 @@ export async function purchaseProUpgrade(
         };
       }
 
-      // If Store returned Succeeded/AlreadyPurchased but license propagation is lagging,
-      // grant Pro from the verified Store purchase response itself.
-      if (refreshed.status === 'not_owned' || refreshed.status === 'offline' || refreshed.status === 'error') {
-        return {
-          success: true,
-          status,
-          state: {
-            tier: 'pro',
-            status: 'active',
-            source: 'microsoft-store',
-            productId: RETROCUT_PRO_PRODUCT_ID,
-            storeId: RETROCUT_PRO_STORE_ID,
-            priceDisplay: refreshed.priceDisplay ?? priceDisplay,
-            message: res.message || 'RetroCut Pro unlocked.',
-          },
+      // Store already returned a verified Succeeded/AlreadyPurchased result.
+      // Never contradict it with a failed state if the immediate refresh lags,
+      // is offline, returns unavailable, or errors.
+      return {
+        success: true,
+        status,
+        state: {
+          tier: 'pro',
+          status: 'active',
+          source: 'microsoft-store',
+          productId: RETROCUT_PRO_PRODUCT_ID,
+          storeId: RETROCUT_PRO_STORE_ID,
+          priceDisplay: refreshed.priceDisplay ?? priceDisplay,
           message: res.message || 'RetroCut Pro unlocked.',
-        };
-      }
+        },
+        message: res.message || 'RetroCut Pro unlocked.',
+      };
     }
 
     // Never grant Pro on cancellation, network error, server error, unavailable, or error.

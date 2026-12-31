@@ -45,5 +45,5 @@ Why this wins for your first Microsoft Store release:
 **Search Keywords (7 max):**
 `retro video editor`, `2000s video maker`, `meme editor`, `bsod maker`, `crt filter`, `desktop animation`, `gif maker`
 
-**Offline Privacy Policy (host on GitHub Pages / your site):**
-> RetroCut operates 100% offline on your Windows device. RetroCut does not collect, transmit, store, or sell any personal data, media files, project files, or usage telemetry. Optional in-app purchases are processed exclusively by the Microsoft Store.
+**Privacy Policy (host on GitHub Pages / your site):**
+> RetroCut editing, rendering, and export operate offline on your Windows device. Projects and media you import are stored locally on your device. RetroCut does not collect, transmit, store on external servers, or sell personal data, media files, project files, or usage telemetry. Optional Microsoft Store license checks, localized pricing lookup, and in-app purchases use Microsoft Store OS services and are processed exclusively by the Microsoft Store.

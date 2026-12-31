@@ -4,6 +4,7 @@ import {
   RETROCUT_PRO_PRODUCT_ID,
   RETROCUT_PRO_STORE_ID,
   createFreeLicenseState,
+  isLatestLicenseRequest,
   loadLicenseState,
   purchaseProUpgrade,
 } from '../src/utils/licensing.ts';
@@ -223,4 +224,56 @@ test('purchaseProUpgrade never grants Pro on cancellation, network_error, server
   assert.equal(thrown.state.tier, 'free');
   assert.equal(thrown.state.priceDisplay, '$4.99');
   assert.match(thrown.message, /COM failure/);
+});
+
+test('missing Store price on not_owned surfaces a warning message', async () => {
+  const state = await loadLicenseState(
+    mockBridge({
+      checkStoreLicense: async () => ({
+        is_pro: false,
+        status: 'not_owned',
+        source: 'microsoft-store',
+        price_display: null,
+        message: null,
+      }),
+    })
+  );
+  assert.equal(state.tier, 'free');
+  assert.equal(state.status, 'not_owned');
+  assert.equal(state.priceDisplay, null);
+  assert.match(state.message ?? '', /Pricing is currently unavailable/i);
+});
+
+test('verified purchase stays Pro even if immediate refresh returns unavailable', async () => {
+  for (const purchaseStatus of ['succeeded', 'already_purchased']) {
+    const out = await purchaseProUpgrade(
+      createFreeLicenseState('not_owned', 'microsoft-store', '$4.99'),
+      mockBridge({
+        purchaseProLicense: async () => ({
+          purchased: true,
+          status: purchaseStatus,
+          source: 'microsoft-store',
+          message: 'RetroCut Pro unlocked.',
+        }),
+        checkStoreLicense: async () => ({
+          is_pro: false,
+          status: 'unavailable',
+          source: 'unavailable',
+          price_display: null,
+          message: 'Temporarily unavailable',
+        }),
+      })
+    );
+    assert.equal(out.success, true, purchaseStatus);
+    assert.equal(out.status, purchaseStatus, purchaseStatus);
+    assert.equal(out.state.tier, 'pro', purchaseStatus);
+    assert.equal(out.state.status, 'active', purchaseStatus);
+    assert.equal(out.state.source, 'microsoft-store', purchaseStatus);
+    assert.equal(out.state.priceDisplay, '$4.99', purchaseStatus);
+  }
+});
+
+test('isLatestLicenseRequest rejects stale startup check results', () => {
+  assert.equal(isLatestLicenseRequest(1, 1), true);
+  assert.equal(isLatestLicenseRequest(1, 2), false);
 });

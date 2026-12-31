@@ -30,6 +30,12 @@ export const ProUpgradeModal: React.FC<ProUpgradeModalProps> = ({
   const isPro = license.tier === 'pro';
   const priceLabel = license.priceDisplay;
   const storeUnavailable = license.status === 'unavailable';
+  const purchaseBlocked = storeUnavailable || !priceLabel;
+  const missingPriceWarning =
+    !isPro && !storeUnavailable && license.status !== 'checking' && !priceLabel
+      ? license.message ||
+        'Pricing is currently unavailable from Microsoft Store. The add-on may be unpublished or your device may be offline.'
+      : null;
 
   const handleUpgrade = async () => {
     setBusy(true);
@@ -178,9 +184,9 @@ export const ProUpgradeModal: React.FC<ProUpgradeModalProps> = ({
           ))}
         </div>
 
-        {(feedback || (!isPro && license.message)) && (
-          <div style={{ padding: '8px 12px', borderRadius: '6px', fontSize: '11px', ...(feedback ? feedbackStyles : { background: 'rgba(96, 205, 255, 0.08)', border: '1px solid rgba(96, 205, 255, 0.25)', color: '#bae6fd' }) }}>
-            {feedback ? feedback.text : license.message}
+        {(feedback || (!isPro && (missingPriceWarning || license.message))) && (
+          <div style={{ padding: '8px 12px', borderRadius: '6px', fontSize: '11px', ...(feedback ? feedbackStyles : { background: 'rgba(245, 158, 11, 0.1)', border: '1px solid rgba(245, 158, 11, 0.35)', color: '#fde68a' }) }}>
+            {feedback ? feedback.text : missingPriceWarning || license.message}
           </div>
         )}
 
@@ -199,9 +205,9 @@ export const ProUpgradeModal: React.FC<ProUpgradeModalProps> = ({
                   fontWeight: 700,
                   background: 'linear-gradient(135deg, #f59e0b, #ea580c)',
                   borderColor: '#f59e0b',
-                  opacity: busy || storeUnavailable ? 0.65 : 1,
+                  opacity: busy || purchaseBlocked ? 0.65 : 1,
                 }}
-                disabled={busy || refreshing || storeUnavailable}
+                disabled={busy || refreshing || purchaseBlocked}
                 onClick={handleUpgrade}
               >
                 <Crown size={15} />
@@ -212,7 +218,7 @@ export const ProUpgradeModal: React.FC<ProUpgradeModalProps> = ({
                     ? `Unlock Pro · ${priceLabel}`
                     : storeUnavailable
                     ? 'Store Unavailable'
-                    : 'Unlock Pro'}
+                    : 'Pricing Unavailable'}
                 </span>
               </button>
               <button
@@ -247,7 +253,7 @@ export const ProUpgradeModal: React.FC<ProUpgradeModalProps> = ({
 
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', fontSize: '10px', color: 'var(--text-dim)' }}>
             <ShieldCheck size={12} />
-            <span>Offline app · Restorable on your Windows devices</span>
+            <span>Offline editing · Restorable via Microsoft Store</span>
           </div>
         </div>
       </div>

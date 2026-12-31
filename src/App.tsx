@@ -69,6 +69,12 @@ export const App: React.FC = () => {
   const [isDrawerOpen, setIsDrawerOpen] = useState<boolean>(true);
 
   const [license, setLicense] = useState<LicenseState>(() => createFreeLicenseState('checking'));
+  const licenseGenRef = useRef<number>(0);
+
+  const handleLicenseChanged = (next: LicenseState) => {
+    licenseGenRef.current += 1;
+    setLicense(next);
+  };
 
   const [canUndo, setCanUndo] = useState<boolean>(false);
   const [canRedo, setCanRedo] = useState<boolean>(false);
@@ -99,9 +105,15 @@ export const App: React.FC = () => {
     activeSidebarTab: 'assets',
   });
 
-  // Load Microsoft Store / cached license state and saved projects on boot
+  // Load Microsoft Store license state and saved projects on boot.
+  // Ignore stale boot response if a newer purchase or manual refresh already updated state.
   useEffect(() => {
-    loadLicenseState().then(setLicense).catch(() => {});
+    const reqId = ++licenseGenRef.current;
+    loadLicenseState()
+      .then((next) => {
+        if (reqId === licenseGenRef.current) setLicense(next);
+      })
+      .catch(() => {});
     listSavedProjects().then(setSavedProjects).catch(() => {});
   }, []);
 
@@ -842,7 +854,7 @@ export const App: React.FC = () => {
           isOpen={isUpgradeOpen}
           onClose={() => setIsUpgradeOpen(false)}
           license={license}
-          onLicenseChanged={(next) => setLicense(next)}
+          onLicenseChanged={handleLicenseChanged}
         />
       </>
     );
