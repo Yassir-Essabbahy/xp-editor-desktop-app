@@ -177,7 +177,8 @@ pub fn normalize_store_price(raw: Option<&str>) -> Option<String> {
 #[cfg(target_os = "windows")]
 mod win_store {
   use super::*;
-  use std::sync::mpsc;
+  use std::ffi::c_void;
+  use std::sync::{mpsc, Arc, Mutex};
   use tauri::Manager;
   use windows::core::{Interface, HSTRING};
   use windows::Foundation::Collections::IIterable;
@@ -190,7 +191,7 @@ mod win_store {
     let product_kinds = IIterable::from(vec![HSTRING::from("Durable")]);
     let store_ids = IIterable::from(vec![HSTRING::from(PRO_STORE_ID)]);
     let op = context.GetStoreProductsAsync(&product_kinds, &store_ids).ok()?;
-    let result = op.get().ok()?;
+    let result = op.join().ok()?;
     if result.ExtendedError().ok()?.0 != HRESULT_OK {
       return None;
     }
@@ -229,7 +230,7 @@ mod win_store {
       }
     };
 
-    let license = match context.GetAppLicenseAsync().and_then(|op| op.get()) {
+    let license = match context.GetAppLicenseAsync().and_then(|op| op.join()) {
       Ok(lic) => lic,
       Err(err) => {
         let code = err.code().0;
@@ -313,56 +314,73 @@ mod win_store {
       return PurchaseResponse::unavailable("Main application window was not found.");
     };
 
-    let raw_hwnd = match window.hwnd() {
-      Ok(h) => h.0,
+    // Convert raw pointer to usize so it is Send across run_on_main_thread.
+    let hwnd_addr = match window.hwnd() {
+      Ok(h) => h.0 as usize,
       Err(err) => {
         return PurchaseResponse::unavailable(format!("Could not access window handle: {err}"));
       }
     };
 
     let (tx, rx) = mpsc::channel::<PurchaseResponse>();
+    let tx_slot = Arc::new(Mutex::new(Some(tx)));
+
+    fn send_once(slot: &Arc<Mutex<Option<mpsc::Sender<PurchaseResponse>>>>, resp: PurchaseResponse) {
+      if let Ok(mut guard) = slot.lock() {
+        if let Some(sender) = guard.take() {
+          let _ = sender.send(resp);
+        }
+      }
+    }
 
     // StoreContext::RequestPurchaseAsync MUST be called on the UI thread with an initialized HWND.
-    // Use SetCompleted instead of blocking `.get()` so the UI message pump keeps running.
+    // Use SetCompleted instead of blocking `.join()` so the UI message pump keeps running.
+    let tx_main = Arc::clone(&tx_slot);
     let dispatch_res = app.run_on_main_thread(move || {
       let context = match StoreContext::GetDefault() {
         Ok(ctx) => ctx,
         Err(err) => {
           let code = err.code().0;
           let status = classify_license_hresult(code);
-          let _ = tx.send(PurchaseResponse {
-            purchased: false,
-            status: if status == "offline" { "network_error" } else { status },
-            source: if status == "unavailable" { "unavailable" } else { "microsoft-store" },
-            product_id: PRO_PRODUCT_ID,
-            store_id: PRO_STORE_ID,
-            price_display: None,
-            message: if status == "unavailable" {
-              "Microsoft Store purchases require the packaged Store app.".to_string()
-            } else {
-              format!("Could not initialize Microsoft Store context (0x{:08X}).", code as u32)
+          send_once(
+            &tx_main,
+            PurchaseResponse {
+              purchased: false,
+              status: if status == "offline" { "network_error" } else { status },
+              source: if status == "unavailable" { "unavailable" } else { "microsoft-store" },
+              product_id: PRO_PRODUCT_ID,
+              store_id: PRO_STORE_ID,
+              price_display: None,
+              message: if status == "unavailable" {
+                "Microsoft Store purchases require the packaged Store app.".to_string()
+              } else {
+                format!("Could not initialize Microsoft Store context (0x{:08X}).", code as u32)
+              },
             },
-          });
+          );
           return;
         }
       };
 
       if let Err(err) = context
         .cast::<IInitializeWithWindow>()
-        .and_then(|init| unsafe { init.Initialize(HWND(raw_hwnd)) })
+        .and_then(|init| unsafe { init.Initialize(HWND(hwnd_addr as *mut c_void)) })
       {
-        let _ = tx.send(PurchaseResponse {
-          purchased: false,
-          status: "error",
-          source: "microsoft-store",
-          product_id: PRO_PRODUCT_ID,
-          store_id: PRO_STORE_ID,
-          price_display: None,
-          message: format!(
-            "Failed to attach Microsoft Store dialog to window (0x{:08X}).",
-            err.code().0 as u32
-          ),
-        });
+        send_once(
+          &tx_main,
+          PurchaseResponse {
+            purchased: false,
+            status: "error",
+            source: "microsoft-store",
+            product_id: PRO_PRODUCT_ID,
+            store_id: PRO_STORE_ID,
+            price_display: None,
+            message: format!(
+              "Failed to attach Microsoft Store dialog to window (0x{:08X}).",
+              err.code().0 as u32
+            ),
+          },
+        );
         return;
       }
 
@@ -371,27 +389,30 @@ mod win_store {
         Err(err) => {
           let code = err.code().0;
           let status = classify_license_hresult(code);
-          let _ = tx.send(PurchaseResponse {
-            purchased: false,
-            status: if status == "offline" { "network_error" } else { status },
-            source: if status == "unavailable" { "unavailable" } else { "microsoft-store" },
-            product_id: PRO_PRODUCT_ID,
-            store_id: PRO_STORE_ID,
-            price_display: None,
-            message: if status == "unavailable" {
-              "Microsoft Store purchases require the packaged Store app.".to_string()
-            } else if status == "offline" {
-              "Unable to reach Microsoft Store. Check your internet connection and try again."
-                .to_string()
-            } else {
-              format!("Could not start Microsoft Store purchase (0x{:08X}).", code as u32)
+          send_once(
+            &tx_main,
+            PurchaseResponse {
+              purchased: false,
+              status: if status == "offline" { "network_error" } else { status },
+              source: if status == "unavailable" { "unavailable" } else { "microsoft-store" },
+              product_id: PRO_PRODUCT_ID,
+              store_id: PRO_STORE_ID,
+              price_display: None,
+              message: if status == "unavailable" {
+                "Microsoft Store purchases require the packaged Store app.".to_string()
+              } else if status == "offline" {
+                "Unable to reach Microsoft Store. Check your internet connection and try again."
+                  .to_string()
+              } else {
+                format!("Could not start Microsoft Store purchase (0x{:08X}).", code as u32)
+              },
             },
-          });
+          );
           return;
         }
       };
 
-      let tx_done = tx.clone();
+      let tx_done = Arc::clone(&tx_main);
       let handler = AsyncOperationCompletedHandler::new(move |async_info, async_status| {
         if async_status != AsyncStatus::Completed {
           let (status, message) = if async_status == AsyncStatus::Canceled {
@@ -399,15 +420,18 @@ mod win_store {
           } else {
             ("error", "Microsoft Store purchase did not complete.".to_string())
           };
-          let _ = tx_done.send(PurchaseResponse {
-            purchased: false,
-            status,
-            source: "microsoft-store",
-            product_id: PRO_PRODUCT_ID,
-            store_id: PRO_STORE_ID,
-            price_display: None,
-            message,
-          });
+          send_once(
+            &tx_done,
+            PurchaseResponse {
+              purchased: false,
+              status,
+              source: "microsoft-store",
+              product_id: PRO_PRODUCT_ID,
+              store_id: PRO_STORE_ID,
+              price_display: None,
+              message,
+            },
+          );
           return Ok(());
         }
 
@@ -436,23 +460,26 @@ mod win_store {
             message: "Could not read Microsoft Store purchase result.".to_string(),
           },
         };
-        let _ = tx_done.send(response);
+        send_once(&tx_done, response);
         Ok(())
       });
 
       if let Err(err) = op.SetCompleted(&handler) {
-        let _ = tx.send(PurchaseResponse {
-          purchased: false,
-          status: "error",
-          source: "microsoft-store",
-          product_id: PRO_PRODUCT_ID,
-          store_id: PRO_STORE_ID,
-          price_display: None,
-          message: format!(
-            "Failed to observe Microsoft Store purchase result (0x{:08X}).",
-            err.code().0 as u32
-          ),
-        });
+        send_once(
+          &tx_main,
+          PurchaseResponse {
+            purchased: false,
+            status: "error",
+            source: "microsoft-store",
+            product_id: PRO_PRODUCT_ID,
+            store_id: PRO_STORE_ID,
+            price_display: None,
+            message: format!(
+              "Failed to observe Microsoft Store purchase result (0x{:08X}).",
+              err.code().0 as u32
+            ),
+          },
+        );
       }
     });
 
