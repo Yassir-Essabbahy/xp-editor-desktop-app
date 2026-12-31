@@ -181,11 +181,11 @@ mod win_store {
   use std::sync::{mpsc, Arc, Mutex};
   use tauri::Manager;
   use windows::core::{Interface, HSTRING};
-  use windows::Foundation::Collections::IIterable;
-  use windows::Foundation::{AsyncOperationCompletedHandler, AsyncStatus};
   use windows::Services::Store::StoreContext;
   use windows::Win32::Foundation::HWND;
   use windows::Win32::UI::Shell::IInitializeWithWindow;
+  use windows_collections::IIterable;
+  use windows_future::{AsyncOperationCompletedHandler, AsyncStatus};
 
   fn fetch_formatted_price(context: &StoreContext) -> Option<String> {
     let product_kinds = IIterable::from(vec![HSTRING::from("Durable")]);
@@ -205,7 +205,12 @@ mod win_store {
     normalize_store_price(Some(&price.to_string_lossy()))
   }
 
-  fn check_entitlement_blocking() -> StoreLicenseResponse {
+  fn init_context_with_hwnd(context: &StoreContext, hwnd_addr: usize) -> windows::core::Result<()> {
+    let init = context.cast::<IInitializeWithWindow>()?;
+    unsafe { init.Initialize(HWND(hwnd_addr as *mut c_void)) }
+  }
+
+  fn check_entitlement_blocking(hwnd_addr: Option<usize>) -> StoreLicenseResponse {
     let context = match StoreContext::GetDefault() {
       Ok(ctx) => ctx,
       Err(err) => {
@@ -229,6 +234,23 @@ mod win_store {
         };
       }
     };
+
+    if let Some(addr) = hwnd_addr {
+      if let Err(err) = init_context_with_hwnd(&context, addr) {
+        return StoreLicenseResponse {
+          is_pro: false,
+          status: "error",
+          source: "microsoft-store",
+          product_id: PRO_PRODUCT_ID,
+          store_id: PRO_STORE_ID,
+          price_display: None,
+          message: Some(format!(
+            "Failed to attach Microsoft Store context to window (0x{:08X}).",
+            err.code().0 as u32
+          )),
+        };
+      }
+    }
 
     let license = match context.GetAppLicenseAsync().and_then(|op| op.join()) {
       Ok(lic) => lic,
@@ -283,8 +305,13 @@ mod win_store {
     }
   }
 
-  pub async fn check_store_license() -> StoreLicenseResponse {
-    tauri::async_runtime::spawn_blocking(check_entitlement_blocking)
+  pub async fn check_store_license(app: tauri::AppHandle) -> StoreLicenseResponse {
+    let hwnd_addr = app
+      .get_webview_window("main")
+      .and_then(|w| w.hwnd().ok())
+      .map(|h| h.0 as usize);
+
+    tauri::async_runtime::spawn_blocking(move || check_entitlement_blocking(hwnd_addr))
       .await
       .unwrap_or_else(|e| StoreLicenseResponse {
         is_pro: false,
@@ -362,10 +389,7 @@ mod win_store {
         }
       };
 
-      if let Err(err) = context
-        .cast::<IInitializeWithWindow>()
-        .and_then(|init| unsafe { init.Initialize(HWND(hwnd_addr as *mut c_void)) })
-      {
+      if let Err(err) = init_context_with_hwnd(&context, hwnd_addr) {
         send_once(
           &tx_main,
           PurchaseResponse {
@@ -523,7 +547,7 @@ mod win_store {
 mod win_store {
   use super::*;
 
-  pub async fn check_store_license() -> StoreLicenseResponse {
+  pub async fn check_store_license(_app: tauri::AppHandle) -> StoreLicenseResponse {
     StoreLicenseResponse::unavailable("Microsoft Store licensing is only available on Windows.")
   }
 

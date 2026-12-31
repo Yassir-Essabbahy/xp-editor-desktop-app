@@ -23,8 +23,8 @@ fn get_app_info() -> AppInfo {
 /// Checks whether the user owns the RetroCut Pro Microsoft Store Durable Add-On
 /// (`RetroCut.Pro.Lifetime` / `9MZ9GBKC21MK`) and returns live Store pricing.
 #[tauri::command]
-async fn check_store_license() -> StoreLicenseResponse {
-  store_license::check_store_license().await
+async fn check_store_license(app: tauri::AppHandle) -> StoreLicenseResponse {
+  store_license::check_store_license(app).await
 }
 
 /// Launches the Microsoft Store in-app purchase dialog for the RetroCut Pro Durable Add-On.
